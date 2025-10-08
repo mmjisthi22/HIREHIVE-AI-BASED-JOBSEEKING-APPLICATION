@@ -1,0 +1,78 @@
+@import "tailwindcss";
+
+*{
+    font-family: "Sora", sans-serif;
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+    transition: all 0.5s ease;
+}
+
+/* Custom Scrollbar for WebKit (Chrome, Safari, Edge) */
+.scrollbar-custom::-webkit-scrollbar {
+  width: 8px;
+  height: 8px; /* for horizontal scrollbar if needed */
+}
+
+.scrollbar-custom::-webkit-scrollbar-track {
+  background: #ffffff; /* track color */
+}
+
+.scrollbar-custom::-webkit-scrollbar-thumb {
+  background-color: #f1f1f1;
+  border-radius: 4px;
+}
+
+.scrollbar-custom::-webkit-scrollbar-thumb:hover {
+  background-color: #d8d8d8;
+}
+
+/* Firefox */
+.scrollbar-custom {
+  scrollbar-width: thin; /* "auto" or "thin" */
+  scrollbar-color: #f1f1f1 #ffffff; /* thumb color | track color */
+}
+
+/* Optional: for IE 10+ */
+.scrollbar-custom {
+  -ms-overflow-style: -ms-autohiding-scrollbar;
+}
+
+
+
+
+:root{
+    --white: #FFFFFF;
+    --green: #87ED82;
+    --dark-grey: #1A1A1A;
+    --light-grey: #4D4D4D;
+    --off-white: #F8F8F8;
+
+    /*Font Size*/
+    --tiny: .8rem;
+    --small: 1rem;
+    --smd: 1.6rem;
+    --md: 2.7rem;
+    --Xl: 3.5rem;
+}
+
+::selection{
+    color: var(--dark-grey);
+    background-color: var(--green);
+}
+
+.img{
+  background-image: url("../src/assets/background.svg");
+  background-position: center;
+  background-size: 50%;
+}
+
+
+
+
+
+  
+
+  
+
+  

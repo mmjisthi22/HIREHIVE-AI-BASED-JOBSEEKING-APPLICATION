@@ -1,0 +1,72 @@
+/* Base: 1 = 0.25rem (like Tailwind) */
+:root {
+  --step: 0.25rem;
+}
+
+/* ========== PADDING ========== */
+.p-1 { padding: calc(1 * var(--step)); }
+.p-2 { padding: calc(2 * var(--step)); }
+.p-4 { padding: calc(4 * var(--step)); }
+.p-7 { padding: calc(7 * var(--step)); }
+/* ... repeat up to 100 */
+.p-100 { padding: calc(100 * var(--step)); }
+
+.pt-1 { padding-top: calc(1 * var(--step)); }
+.pt-2 { padding-top: calc(2 * var(--step)); }
+/* ... */
+.pt-100 { padding-top: calc(100 * var(--step)); }
+
+.pr-1 { padding-right: calc(1 * var(--step)); }
+.pr-2 { padding-right: calc(2 * var(--step)); }
+.pr-4 { padding-right: calc(4 * var(--step)); }
+.pr-7 { padding-right: calc(7 * var(--step)); }
+.pr-100 { padding-right: calc(100 * var(--step)); }
+
+.pb-1 { padding-bottom: calc(1 * var(--step)); }
+.pb-2 { padding-bottom: calc(2 * var(--step)); }
+.pb-100 { padding-bottom: calc(100 * var(--step)); }
+
+.pl-1 { padding-left: calc(1 * var(--step)); }
+.pl-2 { padding-left: calc(2 * var(--step)); }
+.pl-4 { padding-left: calc(4 * var(--step)); }
+.pl-7 { padding-left: calc(7 * var(--step)); }
+.pl-100 { padding-left: calc(100 * var(--step)); }
+
+.px-1 { padding-left: calc(1 * var(--step)); padding-right: calc(1 * var(--step)); }
+.px-2 { padding-left: calc(2 * var(--step)); padding-right: calc(2 * var(--step)); }
+.px-100 { padding-left: calc(100 * var(--step)); padding-right: calc(100 * var(--step)); }
+
+.py-1 { padding-top: calc(1 * var(--step)); padding-bottom: calc(1 * var(--step)); }
+.py-2 { padding-top: calc(2 * var(--step)); padding-bottom: calc(2 * var(--step)); }
+.py-100 { padding-top: calc(100 * var(--step)); padding-bottom: calc(100 * var(--step)); }
+
+/* ========== MARGIN ========== */
+.m-1 { margin: calc(1 * var(--step)); }
+.m-2 { margin: calc(2 * var(--step)); }
+.m-4 { margin: calc(4 * var(--step)); }
+.m-100 { margin: calc(100 * var(--step)); }
+
+.mt-1 { margin-top: calc(1 * var(--step)); }
+.mt-2 { margin-top: calc(2 * var(--step)); }
+.mt-100 { margin-top: calc(100 * var(--step)); }
+
+.mr-1 { margin-right: calc(1 * var(--step)); }
+.mr-2 { margin-right: calc(2 * var(--step)); }
+.mr-100 { margin-right: calc(100 * var(--step)); }
+
+.mb-1 { margin-bottom: calc(1 * var(--step)); }
+.mb-2 { margin-bottom: calc(2 * var(--step)); }
+.mb-4 { margin-bottom: calc(4 * var(--step)); }
+.mb-100 { margin-bottom: calc(100 * var(--step)); }
+
+.ml-1 { margin-left: calc(1 * var(--step)); }
+.ml-2 { margin-left: calc(2 * var(--step)); }
+.ml-100 { margin-left: calc(100 * var(--step)); }
+
+.mx-1 { margin-left: calc(1 * var(--step)); margin-right: calc(1 * var(--step)); }
+.mx-2 { margin-left: calc(2 * var(--step)); margin-right: calc(2 * var(--step)); }
+.mx-100 { margin-left: calc(100 * var(--step)); margin-right: calc(100 * var(--step)); }
+
+.my-1 { margin-top: calc(1 * var(--step)); margin-bottom: calc(1 * var(--step)); }
+.my-2 { margin-top: calc(2 * var(--step)); margin-bottom: calc(2 * var(--step)); }
+.my-100 { margin-top: calc(100 * var(--step)); margin-bottom: calc(100 * var(--step)); }
