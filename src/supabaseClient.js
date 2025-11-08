@@ -7,4 +7,9 @@ const supabaseKey = import.meta.env.VITE_SUPABASE_KEY
 console.log("Supabase URL:", supabaseUrl)
 console.log("Supabase Key:", supabaseKey ? "Loaded ✅" : "Missing ❌")
 
-export const supabase = createClient(supabaseUrl, supabaseKey)
+export const supabase = createClient(supabaseUrl, supabaseKey, {
+  auth: {
+    persistSession: true,
+    autoRefreshToken: true,
+  }
+})
