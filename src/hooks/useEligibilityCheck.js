@@ -1,65 +1,70 @@
-import { useState } from 'react';
-import { checkEligibilityWithAI, fetchJobSeekerData, fetchJobData } from '../services/aiEligibilityService';
+import { useCallback, useState } from 'react';
+import {
+  checkEligibilityWithAI,
+  fetchJobSeekerData,
+  fetchJobData,
+} from '../services/aiEligibilityService';
 
 export const useEligibilityCheck = () => {
   const [eligibilityLoading, setEligibilityLoading] = useState({});
   const [eligibilityResults, setEligibilityResults] = useState({});
+  const [eligibilityErrors, setEligibilityErrors] = useState({});
 
-  const checkEligibility = async (jobId, userId) => {
+  const checkEligibility = useCallback(async (jobId, userId, preloadedJob = null) => {
     if (!userId) {
-      throw new Error('User ID is required');
+      throw new Error('Please sign in as a job seeker to run an eligibility check.');
     }
 
-    setEligibilityLoading(prev => ({ ...prev, [jobId]: true }));
+    setEligibilityLoading((prev) => ({ ...prev, [jobId]: true }));
+    setEligibilityErrors((prev) => ({ ...prev, [jobId]: null }));
 
     try {
-      // Fetch both job seeker and job data in parallel
       const [jobSeekerData, jobData] = await Promise.all([
         fetchJobSeekerData(userId),
-        fetchJobData(jobId)
+        preloadedJob ? Promise.resolve(preloadedJob) : fetchJobData(jobId),
       ]);
 
-      // Check eligibility with AI
       const result = await checkEligibilityWithAI(jobSeekerData, jobData);
 
-      setEligibilityResults(prev => ({
+      setEligibilityResults((prev) => ({
         ...prev,
-        [jobId]: result
+        [jobId]: result,
       }));
 
       return result;
-
     } catch (error) {
       console.error('Error in eligibility check:', error);
-      
-      const errorResult = {
-        percentage: 0,
-        description: 'Error checking eligibility. Please try again.'
-      };
-      
-      setEligibilityResults(prev => ({
+      const message = error.message || 'Unable to analyze eligibility right now. Please try again.';
+
+      setEligibilityErrors((prev) => ({
         ...prev,
-        [jobId]: errorResult
+        [jobId]: message,
       }));
-      
+
       throw error;
     } finally {
-      setEligibilityLoading(prev => ({ ...prev, [jobId]: false }));
+      setEligibilityLoading((prev) => ({ ...prev, [jobId]: false }));
     }
-  };
+  }, []);
 
-  const clearEligibilityResult = (jobId) => {
-    setEligibilityResults(prev => {
-      const newResults = { ...prev };
-      delete newResults[jobId];
-      return newResults;
+  const clearEligibilityResult = useCallback((jobId) => {
+    setEligibilityResults((prev) => {
+      const next = { ...prev };
+      delete next[jobId];
+      return next;
     });
-  };
+    setEligibilityErrors((prev) => {
+      const next = { ...prev };
+      delete next[jobId];
+      return next;
+    });
+  }, []);
 
   return {
     eligibilityLoading,
     eligibilityResults,
+    eligibilityErrors,
     checkEligibility,
-    clearEligibilityResult
+    clearEligibilityResult,
   };
 };

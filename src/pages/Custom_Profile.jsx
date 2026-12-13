@@ -1,29 +1,39 @@
-import React, { useState, useRef, useEffect } from 'react';
-import NavigationBar from '../components/NavigationBar';
-import { 
-  User, 
-  Camera, 
+import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  User,
+  Camera,
   Image as ImageIcon,
-  Mail, 
-  Phone, 
-  Briefcase, 
-  GraduationCap, 
+  Mail,
   Languages,
   FileText,
   X,
   Trash2,
-  Plus
+  Plus,
+  Loader2,
+  CheckCircle2,
 } from 'lucide-react';
-import { useAuth } from '../contexts/AuthContext';
-import { supabase } from '../supabaseClient';
+import { useAuth } from '../contexts/useAuth';
+import { useToast } from '../contexts/useToast';
+import { supabase, supabaseConfigError } from '../supabaseClient';
+import { normalizeStringArray } from '../utils/sanitize';
+import LoadingSpinner from '../components/LoadingSpinner';
+
+const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
+const MAX_DOC_SIZE = 10 * 1024 * 1024;
+const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const ALLOWED_DOC_EXTENSIONS = new Set(['pdf', 'doc', 'docx']);
 
 function Custom_Profile() {
-  const { user } = useAuth();
-  const [loading, setLoading] = useState(false);
+  const { user, refreshProfileStatus } = useAuth();
+  const toast = useToast();
+  const navigate = useNavigate();
+
+  const [initializing, setInitializing] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [profileExists, setProfileExists] = useState(false);
   const [jobSeekerId, setJobSeekerId] = useState(null);
 
-  // State management
   const [profileData, setProfileData] = useState({
     fullName: '',
     professionalBio: '',
@@ -33,11 +43,13 @@ function Custom_Profile() {
     workExperience: [],
     education: [],
     languages: [],
-    documents: {
-      cv: null,
-      coverLetter: null
-    }
   });
+
+  // Track existing stored URLs separately from newly chosen File objects
+  const [existingCvUrl, setExistingCvUrl] = useState(null);
+  const [existingCoverUrl, setExistingCoverUrl] = useState(null);
+  const [cvFile, setCvFile] = useState(null);
+  const [coverLetterFile, setCoverLetterFile] = useState(null);
 
   const [newSkill, setNewSkill] = useState('');
   const [newLanguage, setNewLanguage] = useState('');
@@ -45,591 +57,591 @@ function Custom_Profile() {
   const [backgroundImage, setBackgroundImage] = useState(null);
   const [profileImageFile, setProfileImageFile] = useState(null);
   const [backgroundImageFile, setBackgroundImageFile] = useState(null);
-  
-  // Work Experience Form State
+
   const [workExpForm, setWorkExpForm] = useState({
     jobRole: '',
     company: '',
     startDate: '',
     endDate: '',
-    description: ''
+    description: '',
   });
-
-  // Education Form State
   const [educationForm, setEducationForm] = useState({
     title: '',
     university: '',
     startDate: '',
     endDate: '',
-    description: ''
+    description: '',
   });
 
   const [showWorkExpForm, setShowWorkExpForm] = useState(false);
   const [showEducationForm, setShowEducationForm] = useState(false);
 
-  // Refs for file inputs
   const profileImageRef = useRef(null);
   const backgroundImageRef = useRef(null);
   const cvRef = useRef(null);
   const coverLetterRef = useRef(null);
+  const objectUrlsRef = useRef([]);
 
-  // Check if profile exists on component mount
   useEffect(() => {
-    if (user) {
-      setProfileData(prev => ({ ...prev, email: user.email }));
-      checkProfileExists();
-    }
-  }, [user]);
+    const urls = objectUrlsRef.current;
+    return () => {
+      urls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, []);
 
-  const checkProfileExists = async () => {
-    try {
-      const { data, error } = await supabase
-        .from('Job_Seekers')
-        .select('*')
-        .eq('user_id', user.id)
-        .single();
-
-      if (data && !error) {
-        setProfileExists(true);
-        setJobSeekerId(data.id);
-        loadProfileData(data);
-      }
-    } catch (error) {
-      console.log('No existing profile found');
-    }
+  const createPreviewUrl = (file) => {
+    const url = URL.createObjectURL(file);
+    objectUrlsRef.current.push(url);
+    return url;
   };
 
-  const loadProfileData = (profile) => {
-    setProfileData({
-      fullName: profile.full_name || '',
-      professionalBio: profile.professional_bio || '',
-      email: profile.email || user?.email || '',
-      phone: profile.phone_number ? profile.phone_number.toString() : '',
-      skills: profile.skills || [],
-      languages: profile.languages || [],
-      workExperience: [],
-      education: [],
-      documents: {
-        cv: profile.cv_link ? { name: 'CV.pdf' } : null,
-        coverLetter: profile.cover_link ? { name: 'CoverLetter.pdf' } : null
-      }
-    });
-
-    if (profile.profile_photo) {
-      setProfileImage(profile.profile_photo);
-    }
-    if (profile.background_photo) {
-      setBackgroundImage(profile.background_photo);
-    }
-
-    loadWorkExperience(profile.id);
-    loadEducation(profile.id);
-  };
-
-  const loadWorkExperience = async (jobSeekerId) => {
-    const { data, error } = await supabase
-      .from('Work_Experience')
-      .select('*')
-      .eq('job_seeker_id', jobSeekerId);
-
-    if (data && !error) {
-      const workExp = data.map(exp => ({
-        id: exp.id,
-        jobRole: exp.role,
-        company: exp.company,
-        startDate: exp.from,
-        endDate: exp.to,
-        description: exp.description
-      }));
-      setProfileData(prev => ({ ...prev, workExperience: workExp }));
-    }
-  };
-
-  const loadEducation = async (jobSeekerId) => {
-    const { data, error } = await supabase
-      .from('Education')
-      .select('*')
-      .eq('job_seeker_id', jobSeekerId);
-
-    if (data && !error) {
-      const education = data.map(edu => ({
-        id: edu.id,
-        title: edu.title,
-        university: edu.university,
-        startDate: edu.from,
-        endDate: edu.to,
-        description: edu.description
-      }));
-      setProfileData(prev => ({ ...prev, education: education }));
-    }
-  };
-
-  // Upload file to Supabase Storage
-  const uploadFile = async (file, folder) => {
-    const fileExt = file.name.split('.').pop();
-    const fileName = `${Math.random()}.${fileExt}`;
-    const filePath = `${folder}/${fileName}`;
-
-    const { error } = await supabase.storage
-      .from('Profile')
-      .upload(filePath, file);
-
-    if (error) throw error;
-
-    const { data } = supabase.storage
-      .from('Profile')
-      .getPublicUrl(filePath);
-
-    return data.publicUrl;
-  };
-
-  // Profile Image Handler
-  const handleProfileImageChange = (e) => {
-    const file = e.target.files[0];
-    if (file) {
-      if (file.size > 5 * 1024 * 1024) {
-        alert('File size must be less than 5MB');
-        return;
-      }
-      if (!['image/jpeg', 'image/png'].includes(file.type)) {
-        alert('Only JPG and PNG files are allowed');
-        return;
-      }
-      setProfileImage(URL.createObjectURL(file));
-      setProfileImageFile(file);
-    }
-  };
-
-  // Background Image Handler
-  const handleBackgroundImageChange = (e) => {
-    const file = e.target.files[0];
-    if (file) {
-      setBackgroundImage(URL.createObjectURL(file));
-      setBackgroundImageFile(file);
-    }
-  };
-
-  // Skills Management
-  const handleAddSkill = () => {
-    if (newSkill.trim() && !profileData.skills.includes(newSkill.trim())) {
-      setProfileData(prev => ({
-        ...prev,
-        skills: [...prev.skills, newSkill.trim()]
-      }));
-      setNewSkill('');
-    }
-  };
-
-  const handleRemoveSkill = (skillToRemove) => {
-    setProfileData(prev => ({
-      ...prev,
-      skills: prev.skills.filter(skill => skill !== skillToRemove)
-    }));
-  };
-
-  // Languages Management
-  const handleAddLanguage = () => {
-    if (newLanguage.trim() && !profileData.languages.includes(newLanguage.trim())) {
-      setProfileData(prev => ({
-        ...prev,
-        languages: [...prev.languages, newLanguage.trim()]
-      }));
-      setNewLanguage('');
-    }
-  };
-
-  const handleRemoveLanguage = (languageToRemove) => {
-    setProfileData(prev => ({
-      ...prev,
-      languages: prev.languages.filter(language => language !== languageToRemove)
-    }));
-  };
-
-  // Work Experience Management
-  const handleAddWorkExperience = () => {
-    if (workExpForm.jobRole && workExpForm.company) {
-      const newExperience = {
-        id: Date.now(),
-        ...workExpForm
-      };
-      setProfileData(prev => ({
-        ...prev,
-        workExperience: [...prev.workExperience, newExperience]
-      }));
-      setWorkExpForm({
-        jobRole: '',
-        company: '',
-        startDate: '',
-        endDate: '',
-        description: ''
-      });
-      setShowWorkExpForm(false);
-    }
-  };
-
-  const handleRemoveWorkExperience = (id) => {
-    setProfileData(prev => ({
-      ...prev,
-      workExperience: prev.workExperience.filter(exp => exp.id !== id)
-    }));
-  };
-
-  // Education Management
-  const handleAddEducation = () => {
-    if (educationForm.title && educationForm.university) {
-      const newEducation = {
-        id: Date.now(),
-        ...educationForm
-      };
-      setProfileData(prev => ({
-        ...prev,
-        education: [...prev.education, newEducation]
-      }));
-      setEducationForm({
-        title: '',
-        university: '',
-        startDate: '',
-        endDate: '',
-        description: ''
-      });
-      setShowEducationForm(false);
-    }
-  };
-
-  const handleRemoveEducation = (id) => {
-    setProfileData(prev => ({
-      ...prev,
-      education: prev.education.filter(edu => edu.id !== id)
-    }));
-  };
-
-  // Document Handlers
-  const handleDocumentUpload = (type, file) => {
-    setProfileData(prev => ({
-      ...prev,
-      documents: {
-        ...prev.documents,
-        [type]: file
-      }
-    }));
-  };
-
-  // Save Profile to Supabase
-  const handleSaveProfile = async () => {
-    if (!user) {
-      alert('Please log in to save profile');
+  const loadExistingProfile = useCallback(async () => {
+    if (!user) return;
+    if (!supabase) {
+      toast.error(supabaseConfigError || 'Database connection is not configured.');
+      setInitializing(false);
       return;
     }
 
-    setLoading(true);
+    setInitializing(true);
     try {
-      let profilePhotoUrl = profileImage;
-      let backgroundPhotoUrl = backgroundImage;
-      let cvUrl = null;
-      let coverLetterUrl = null;
+      const { data: profile, error } = await supabase
+        .from('Job_Seekers')
+        .select('*')
+        .eq('user_id', user.id)
+        .maybeSingle();
 
-      // Upload files if they exist
+      if (error) throw error;
+
+      if (profile) {
+        setProfileExists(true);
+        setJobSeekerId(profile.id);
+
+        const [{ data: workData }, { data: eduData }] = await Promise.all([
+          supabase.from('Work_Experience').select('*').eq('job_seeker_id', profile.id),
+          supabase.from('Education').select('*').eq('job_seeker_id', profile.id),
+        ]);
+
+        setProfileData({
+          fullName: profile.full_name || user.full_name || '',
+          professionalBio: profile.professional_bio || '',
+          email: profile.email || user.email || '',
+          phone: profile.phone_number ? String(profile.phone_number) : '',
+          skills: normalizeStringArray(profile.skills),
+          languages: normalizeStringArray(profile.languages),
+          workExperience: (workData || []).map((exp) => ({
+            id: exp.id,
+            jobRole: exp.role || '',
+            company: exp.company || '',
+            startDate: exp.from || '',
+            endDate: exp.to || '',
+            description: exp.description || '',
+          })),
+          education: (eduData || []).map((edu) => ({
+            id: edu.id,
+            title: edu.title || '',
+            university: edu.university || '',
+            startDate: edu.from || '',
+            endDate: edu.to || '',
+            description: edu.description || '',
+          })),
+        });
+
+        setProfileImage(profile.profile_photo || null);
+        setBackgroundImage(profile.background_photo || null);
+        setExistingCvUrl(profile.cv_link || null);
+        setExistingCoverUrl(profile.cover_link || null);
+      } else {
+        setProfileData((prev) => ({
+          ...prev,
+          fullName: user.full_name || '',
+          email: user.email || '',
+        }));
+      }
+    } catch (err) {
+      console.error('Error loading profile for editing:', err);
+      toast.error('Unable to load your existing profile details.');
+    } finally {
+      setInitializing(false);
+    }
+  }, [user, toast]);
+
+  useEffect(() => {
+    loadExistingProfile();
+  }, [loadExistingProfile]);
+
+  const uploadFile = async (file, folder) => {
+    const fileExt = (file.name.split('.').pop() || 'bin').toLowerCase();
+    const randomPart =
+      typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const filePath = `${folder}/${user.id}-${randomPart}.${fileExt}`;
+
+    const { error } = await supabase.storage.from('Profile').upload(filePath, file);
+    if (error) throw error;
+
+    const { data } = supabase.storage.from('Profile').getPublicUrl(filePath);
+    return data.publicUrl;
+  };
+
+  const validateImageFile = (file) => {
+    if (!file) return false;
+    if (file.size > MAX_IMAGE_SIZE) {
+      toast.error('Image file size must be 5MB or less.');
+      return false;
+    }
+    if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
+      toast.error('Only JPG, PNG, and WebP images are supported.');
+      return false;
+    }
+    return true;
+  };
+
+  const handleProfileImageChange = (e) => {
+    const file = e.target.files?.[0];
+    if (!validateImageFile(file)) return;
+    setProfileImage(createPreviewUrl(file));
+    setProfileImageFile(file);
+  };
+
+  const handleBackgroundImageChange = (e) => {
+    const file = e.target.files?.[0];
+    if (!validateImageFile(file)) return;
+    setBackgroundImage(createPreviewUrl(file));
+    setBackgroundImageFile(file);
+  };
+
+  const handleDocumentChange = (type, file) => {
+    if (!file) return;
+    const ext = (file.name.split('.').pop() || '').toLowerCase();
+    if (!ALLOWED_DOC_EXTENSIONS.has(ext)) {
+      toast.error('Only PDF, DOC, and DOCX files are allowed.');
+      return;
+    }
+    if (file.size > MAX_DOC_SIZE) {
+      toast.error('Document size must be 10MB or less.');
+      return;
+    }
+
+    if (type === 'cv') {
+      setCvFile(file);
+    } else {
+      setCoverLetterFile(file);
+    }
+  };
+
+  const handleAddSkill = () => {
+    const trimmed = newSkill.trim();
+    if (!trimmed) return;
+    if (profileData.skills.some((s) => s.toLowerCase() === trimmed.toLowerCase())) {
+      toast.info('That skill is already listed.');
+      return;
+    }
+    setProfileData((prev) => ({ ...prev, skills: [...prev.skills, trimmed] }));
+    setNewSkill('');
+  };
+
+  const handleRemoveSkill = (skillToRemove) => {
+    setProfileData((prev) => ({
+      ...prev,
+      skills: prev.skills.filter((skill) => skill !== skillToRemove),
+    }));
+  };
+
+  const handleAddLanguage = () => {
+    const trimmed = newLanguage.trim();
+    if (!trimmed) return;
+    if (profileData.languages.some((l) => l.toLowerCase() === trimmed.toLowerCase())) {
+      toast.info('That language is already listed.');
+      return;
+    }
+    setProfileData((prev) => ({ ...prev, languages: [...prev.languages, trimmed] }));
+    setNewLanguage('');
+  };
+
+  const handleRemoveLanguage = (langToRemove) => {
+    setProfileData((prev) => ({
+      ...prev,
+      languages: prev.languages.filter((lang) => lang !== langToRemove),
+    }));
+  };
+
+  const handleAddWorkExperience = () => {
+    if (!workExpForm.jobRole.trim() || !workExpForm.company.trim()) {
+      toast.warning('Please enter both Job Role and Company name.');
+      return;
+    }
+    setProfileData((prev) => ({
+      ...prev,
+      workExperience: [...prev.workExperience, { id: Date.now(), ...workExpForm }],
+    }));
+    setWorkExpForm({ jobRole: '', company: '', startDate: '', endDate: '', description: '' });
+    setShowWorkExpForm(false);
+  };
+
+  const handleRemoveWorkExperience = (id) => {
+    setProfileData((prev) => ({
+      ...prev,
+      workExperience: prev.workExperience.filter((exp) => exp.id !== id),
+    }));
+  };
+
+  const handleAddEducation = () => {
+    if (!educationForm.title.trim() || !educationForm.university.trim()) {
+      toast.warning('Please enter both Qualification Title and University.');
+      return;
+    }
+    setProfileData((prev) => ({
+      ...prev,
+      education: [...prev.education, { id: Date.now(), ...educationForm }],
+    }));
+    setEducationForm({ title: '', university: '', startDate: '', endDate: '', description: '' });
+    setShowEducationForm(false);
+  };
+
+  const handleRemoveEducation = (id) => {
+    setProfileData((prev) => ({
+      ...prev,
+      education: prev.education.filter((edu) => edu.id !== id),
+    }));
+  };
+
+  const handleSaveProfile = async () => {
+    if (!user || !supabase) {
+      toast.error('Please sign in to save your profile.');
+      return;
+    }
+
+    if (!profileData.fullName.trim()) {
+      toast.warning('Please enter your full name before saving.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      let profilePhotoUrl = profileImageFile ? null : profileImage;
+      let backgroundPhotoUrl = backgroundImageFile ? null : backgroundImage;
+      let cvUrl = existingCvUrl;
+      let coverLetterUrl = existingCoverUrl;
+
       if (profileImageFile) {
         profilePhotoUrl = await uploadFile(profileImageFile, 'Profile');
       }
       if (backgroundImageFile) {
         backgroundPhotoUrl = await uploadFile(backgroundImageFile, 'Cover');
       }
-      if (profileData.documents.cv) {
-        cvUrl = await uploadFile(profileData.documents.cv, 'CV');
+      if (cvFile instanceof File) {
+        cvUrl = await uploadFile(cvFile, 'CV');
       }
-      if (profileData.documents.coverLetter) {
-        coverLetterUrl = await uploadFile(profileData.documents.coverLetter, 'CoverLetter');
+      if (coverLetterFile instanceof File) {
+        coverLetterUrl = await uploadFile(coverLetterFile, 'CoverLetter');
       }
 
-      // Prepare job seeker data
-      const jobSeekerData = {
+      const phoneDigits = profileData.phone.replace(/\D/g, '');
+      const parsedPhone = phoneDigits ? parseInt(phoneDigits, 10) : null;
+
+      const payload = {
         user_id: user.id,
-        full_name: profileData.fullName,
-        professional_bio: profileData.professionalBio,
+        full_name: profileData.fullName.trim(),
+        professional_bio: profileData.professionalBio.trim(),
         email: profileData.email,
-        phone_number: profileData.phone ? parseInt(profileData.phone.replace(/\D/g, '')) : null,
+        phone_number: Number.isNaN(parsedPhone) ? null : parsedPhone,
         skills: profileData.skills,
         languages: profileData.languages,
         profile_photo: profilePhotoUrl,
         background_photo: backgroundPhotoUrl,
         cv_link: cvUrl,
-        cover_link: coverLetterUrl
+        cover_link: coverLetterUrl,
       };
 
-      let jobSeekerResult;
+      let savedSeekerId = jobSeekerId;
 
-      if (profileExists) {
-        // Update existing profile
+      if (profileExists && jobSeekerId) {
         const { data, error } = await supabase
           .from('Job_Seekers')
-          .update(jobSeekerData)
+          .update(payload)
           .eq('id', jobSeekerId)
-          .select()
+          .eq('user_id', user.id)
+          .select('id')
           .single();
 
         if (error) throw error;
-        jobSeekerResult = data;
+        savedSeekerId = data.id;
       } else {
-        // Create new profile
         const { data, error } = await supabase
           .from('Job_Seekers')
-          .insert([jobSeekerData])
-          .select()
+          .insert([payload])
+          .select('id')
           .single();
 
         if (error) throw error;
-        jobSeekerResult = data;
+        savedSeekerId = data.id;
         setJobSeekerId(data.id);
         setProfileExists(true);
       }
 
-      // Save work experience
-      await saveWorkExperience(jobSeekerResult.id);
-      
-      // Save education
-      await saveEducation(jobSeekerResult.id);
+      // Replace work experience entries
+      await supabase.from('Work_Experience').delete().eq('job_seeker_id', savedSeekerId);
+      if (profileData.workExperience.length > 0) {
+        const { error: workErr } = await supabase.from('Work_Experience').insert(
+          profileData.workExperience.map((exp) => ({
+            job_seeker_id: savedSeekerId,
+            role: exp.jobRole,
+            company: exp.company,
+            from: exp.startDate || null,
+            to: exp.endDate || null,
+            description: exp.description || '',
+          }))
+        );
+        if (workErr) throw workErr;
+      }
 
-      alert('Profile saved successfully!');
-    } catch (error) {
-      console.error('Error saving profile:', error);
-      alert('Error saving profile: ' + error.message);
+      // Replace education entries
+      await supabase.from('Education').delete().eq('job_seeker_id', savedSeekerId);
+      if (profileData.education.length > 0) {
+        const { error: eduErr } = await supabase.from('Education').insert(
+          profileData.education.map((edu) => ({
+            job_seeker_id: savedSeekerId,
+            title: edu.title,
+            university: edu.university,
+            from: edu.startDate || null,
+            to: edu.endDate || null,
+            description: edu.description || '',
+          }))
+        );
+        if (eduErr) throw eduErr;
+      }
+
+      setExistingCvUrl(cvUrl);
+      setExistingCoverUrl(coverLetterUrl);
+      setCvFile(null);
+      setCoverLetterFile(null);
+      setProfileImageFile(null);
+      setBackgroundImageFile(null);
+
+      await refreshProfileStatus();
+      toast.success('Your profile has been saved!');
+      navigate('/jobseeker-profile');
+    } catch (err) {
+      console.error('Error saving profile:', err);
+      toast.error(err.message || 'Unable to save your profile. Please try again.');
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   };
 
-  const saveWorkExperience = async (jobSeekerId) => {
-    // Delete existing work experience
-    await supabase
-      .from('Work_Experience')
-      .delete()
-      .eq('job_seeker_id', jobSeekerId);
-
-    // Insert new work experience
-    if (profileData.workExperience.length > 0) {
-      const workExpData = profileData.workExperience.map(exp => ({
-        job_seeker_id: jobSeekerId,
-        role: exp.jobRole,
-        company: exp.company,
-        from: exp.startDate,
-        to: exp.endDate,
-        description: exp.description
-      }));
-
-      const { error } = await supabase
-        .from('Work_Experience')
-        .insert(workExpData);
-
-      if (error) throw error;
-    }
-  };
-
-  const saveEducation = async (jobSeekerId) => {
-    // Delete existing education
-    await supabase
-      .from('Education')
-      .delete()
-      .eq('job_seeker_id', jobSeekerId);
-
-    // Insert new education
-    if (profileData.education.length > 0) {
-      const educationData = profileData.education.map(edu => ({
-        job_seeker_id: jobSeekerId,
-        title: edu.title,
-        university: edu.university,
-        from: edu.startDate,
-        to: edu.endDate,
-        description: edu.description
-      }));
-
-      const { error } = await supabase
-        .from('Education')
-        .insert(educationData);
-
-      if (error) throw error;
-    }
-  };
+  if (initializing) {
+    return <LoadingSpinner fullScreen message="Loading profile editor..." />;
+  }
 
   return (
-    <div>
-      <div className="min-h-screen bg-gray-50 p-6">
-        
-        {/* Header Section */}
-        <div className="mb-8">
-          <h1 className="text-3xl font-bold text-gray-900 mb-2">
+    <div className="min-h-[calc(100vh-4rem)] bg-gray-50 py-6 sm:py-8">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        {/* Header */}
+        <div className="mb-6 sm:mb-8">
+          <h1 className="text-2xl sm:text-3xl font-bold text-gray-900">
             {profileExists ? 'Update Your Profile' : 'Create Your Profile'}
           </h1>
-          <h2 className="text-xl font-semibold text-gray-700 mb-1">Your Profile</h2>
-          <p className="text-gray-600">
-            {profileExists 
-              ? 'Update your public profile information & photos' 
-              : 'Complete your profile to start applying for jobs'
-            }
+          <p className="text-sm sm:text-base text-gray-600 mt-1">
+            {profileExists
+              ? 'Keep your skills, work history, and resume up to date for better AI job matching.'
+              : 'Complete your professional profile to start applying for jobs.'}
           </p>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          
-          {/* Left Column - Photos and Basic Info */}
-          <div className="lg:col-span-2 flex flex-col gap-6">
-            
-            {/* Profile Photo Section */}
-            <div className="bg-white rounded-xl p-6 border-2 border-gray-200">
-              <div className="flex flex-col items-center">
-                <div className="relative mb-4">
-                  <div className="w-32 h-32 rounded-full border-4 border-green-400 overflow-hidden bg-gray-200 flex items-center justify-center">
-                    {profileImage ? (
-                      <img 
-                        src={profileImage} 
-                        alt="Profile" 
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <User size={48} className="text-gray-400" />
-                    )}
-                  </div>
-                </div>
-                
-                <input
-                  type="file"
-                  ref={profileImageRef}
-                  onChange={handleProfileImageChange}
-                  accept=".jpg,.jpeg,.png"
-                  className="hidden"
-                />
-                <button
-                  onClick={() => profileImageRef.current?.click()}
-                  className="bg-green-300 text-gray-900 px-6 py-2 rounded-md border-2 border-gray-900 hover:bg-gray-950 hover:text-white transition font-medium mb-2 flex items-center gap-2"
-                >
-                  <Camera size={18} />
-                  {profileImage ? 'Change Photo' : 'Upload Photo'}
-                </button>
-                <p className="text-sm text-gray-500">Max 5MB (JPG, PNG)</p>
-              </div>
-            </div>
-
-            {/* Background Photo Section */}
-            <div className="bg-white rounded-xl p-6 border-2 border-gray-200">
-              <h3 className="text-lg font-semibold text-gray-900 mb-4">Background Photo</h3>
-              
-              <div className="relative rounded-lg overflow-hidden border-2 border-gray-300 border-dashed bg-gray-100 h-48 flex items-center justify-center">
-                {backgroundImage ? (
-                  <img 
-                    src={backgroundImage} 
-                    alt="Background" 
+          {/* Left Column */}
+          <div className="lg:col-span-2 space-y-6">
+            {/* Profile Photo */}
+            <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200 flex flex-col items-center">
+              <div className="w-28 h-28 rounded-full border-4 border-[#87ED82] overflow-hidden bg-gray-100 flex items-center justify-center mb-4">
+                {profileImage ? (
+                  <img
+                    src={profileImage}
+                    alt="Profile preview"
                     className="w-full h-full object-cover"
                   />
                 ) : (
-                  <ImageIcon size={48} className="text-gray-400" />
+                  <User size={44} className="text-gray-400" />
                 )}
-                
+              </div>
+
+              <input
+                type="file"
+                ref={profileImageRef}
+                onChange={handleProfileImageChange}
+                accept=".jpg,.jpeg,.png,.webp"
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => profileImageRef.current?.click()}
+                className="bg-[#87ED82] text-gray-900 px-5 py-2 rounded-lg border border-gray-900 hover:bg-gray-900 hover:text-white transition-colors font-semibold text-sm flex items-center gap-2 mb-1.5"
+              >
+                <Camera size={16} />
+                {profileImage ? 'Change Photo' : 'Upload Photo'}
+              </button>
+              <p className="text-xs text-gray-500">JPG, PNG, or WebP (Max 5MB)</p>
+            </section>
+
+            {/* Cover Photo */}
+            <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
+              <h2 className="text-base font-semibold text-gray-900 mb-3">Background Photo</h2>
+              <div className="relative rounded-xl overflow-hidden border-2 border-dashed border-gray-300 bg-gray-100 h-44 sm:h-48 flex items-center justify-center">
+                {backgroundImage ? (
+                  <img
+                    src={backgroundImage}
+                    alt="Background preview"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <ImageIcon size={40} className="text-gray-400" />
+                )}
+
                 <input
                   type="file"
                   ref={backgroundImageRef}
                   onChange={handleBackgroundImageChange}
-                  accept=".jpg,.jpeg,.png"
+                  accept=".jpg,.jpeg,.png,.webp"
                   className="hidden"
                 />
                 <button
+                  type="button"
                   onClick={() => backgroundImageRef.current?.click()}
-                  className="absolute bg-white bg-opacity-90 text-gray-900 px-4 py-2 rounded-md border-2 border-gray-900 hover:bg-gray-950 hover:text-white transition font-medium flex items-center gap-2"
+                  className="absolute bg-white/90 text-gray-900 px-4 py-2 rounded-lg border border-gray-900 hover:bg-gray-900 hover:text-white transition-colors font-medium text-sm flex items-center gap-2 shadow-sm"
                 >
-                  <ImageIcon size={16} />
-                  {backgroundImage ? 'Change background' : 'Upload background'}
+                  <ImageIcon size={15} />
+                  {backgroundImage ? 'Change Background' : 'Upload Background'}
                 </button>
               </div>
-              
-              <p className="text-sm text-gray-500 mt-2 text-center">Recommended size: 1200x300px</p>
-            </div>
+              <p className="text-xs text-gray-500 mt-2 text-center">
+                Recommended: 1200 &times; 300px (Max 5MB)
+              </p>
+            </section>
 
-            {/* Professional Bio */}
-            <div className="bg-white rounded-xl p-6 border-2 border-gray-200">
-              <h3 className="text-lg font-semibold text-gray-900 mb-2">Professional Bio</h3>
-              <p className="text-gray-600 mb-4">Tell us about your professional background and expertise</p>
-              
+            {/* Bio */}
+            <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
+              <h2 className="text-base font-semibold text-gray-900 mb-1">Professional Bio</h2>
+              <p className="text-xs sm:text-sm text-gray-600 mb-3">
+                Summarize your experience, strengths, and career goals.
+              </p>
               <textarea
                 value={profileData.professionalBio}
-                onChange={(e) => setProfileData(prev => ({ ...prev, professionalBio: e.target.value }))}
-                placeholder="Describe your professional experience, skills, and career goals..."
-                className="w-full h-32 p-4 border-2 border-gray-200 rounded-lg resize-none focus:border-green-400 focus:outline-none transition-colors"
+                onChange={(e) =>
+                  setProfileData((prev) => ({ ...prev, professionalBio: e.target.value }))
+                }
+                placeholder="Describe your professional background, key achievements, and target roles..."
+                rows={4}
+                className="w-full p-3.5 border border-gray-300 rounded-lg text-sm focus:border-gray-900 focus:outline-none resize-none"
               />
-            </div>
+            </section>
 
             {/* Work Experience */}
-            <div className="bg-white rounded-xl p-6 border-2 border-gray-200">
-              <h3 className="text-lg font-semibold text-gray-900 mb-2">Work Experience</h3>
-              <p className="text-gray-600 mb-4">Detail your professional work experience and accomplishments</p>
+            <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <div>
+                  <h2 className="text-base font-semibold text-gray-900">Work Experience</h2>
+                  <p className="text-xs sm:text-sm text-gray-600">
+                    Add your relevant roles and accomplishments.
+                  </p>
+                </div>
+                {!showWorkExpForm && (
+                  <button
+                    type="button"
+                    onClick={() => setShowWorkExpForm(true)}
+                    className="bg-[#87ED82] text-gray-900 px-4 py-2 rounded-lg border border-gray-900 hover:bg-gray-900 hover:text-white transition-colors font-semibold text-xs sm:text-sm inline-flex items-center gap-1.5"
+                  >
+                    <Plus size={16} />
+                    Add Experience
+                  </button>
+                )}
+              </div>
 
-              {!showWorkExpForm ? (
-                <button
-                  onClick={() => setShowWorkExpForm(true)}
-                  className="bg-green-300 text-gray-900 px-6 py-2 rounded-md border-2 border-gray-900 hover:bg-gray-950 hover:text-white transition font-medium mb-4 flex items-center gap-2"
-                >
-                  <Plus size={18} />
-                  Add Work Experience
-                </button>
-              ) : (
-                <div className="bg-gray-50 p-4 rounded-lg border-2 border-gray-200 mb-4">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+              {showWorkExpForm && (
+                <div className="bg-gray-50 p-4 rounded-xl border border-gray-200 mb-4 space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Job Role</label>
+                      <label className="block text-xs font-medium text-gray-700 mb-1">
+                        Job Role *
+                      </label>
                       <input
                         type="text"
                         value={workExpForm.jobRole}
-                        onChange={(e) => setWorkExpForm(prev => ({ ...prev, jobRole: e.target.value }))}
-                        className="w-full p-3 border-2 border-gray-200 rounded-lg focus:border-green-400 focus:outline-none transition-colors"
+                        onChange={(e) =>
+                          setWorkExpForm((prev) => ({ ...prev, jobRole: e.target.value }))
+                        }
+                        className="w-full h-10 px-3 border border-gray-300 rounded-lg text-sm bg-white focus:border-gray-900 focus:outline-none"
                         placeholder="e.g., Senior Frontend Developer"
                       />
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Company</label>
+                      <label className="block text-xs font-medium text-gray-700 mb-1">
+                        Company *
+                      </label>
                       <input
                         type="text"
                         value={workExpForm.company}
-                        onChange={(e) => setWorkExpForm(prev => ({ ...prev, company: e.target.value }))}
-                        className="w-full p-3 border-2 border-gray-200 rounded-lg focus:border-green-400 focus:outline-none transition-colors"
-                        placeholder="e.g., Google Inc."
+                        onChange={(e) =>
+                          setWorkExpForm((prev) => ({ ...prev, company: e.target.value }))
+                        }
+                        className="w-full h-10 px-3 border border-gray-300 rounded-lg text-sm bg-white focus:border-gray-900 focus:outline-none"
+                        placeholder="e.g., TechCorp"
                       />
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Start Date</label>
+                      <label className="block text-xs font-medium text-gray-700 mb-1">
+                        Start Date
+                      </label>
                       <input
                         type="date"
                         value={workExpForm.startDate}
-                        onChange={(e) => setWorkExpForm(prev => ({ ...prev, startDate: e.target.value }))}
-                        className="w-full p-3 border-2 border-gray-200 rounded-lg focus:border-green-400 focus:outline-none transition-colors"
+                        onChange={(e) =>
+                          setWorkExpForm((prev) => ({ ...prev, startDate: e.target.value }))
+                        }
+                        className="w-full h-10 px-3 border border-gray-300 rounded-lg text-sm bg-white focus:border-gray-900 focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">End Date</label>
+                      <label className="block text-xs font-medium text-gray-700 mb-1">
+                        End Date (leave blank if current)
+                      </label>
                       <input
                         type="date"
                         value={workExpForm.endDate}
-                        onChange={(e) => setWorkExpForm(prev => ({ ...prev, endDate: e.target.value }))}
-                        className="w-full p-3 border-2 border-gray-200 rounded-lg focus:border-green-400 focus:outline-none transition-colors"
+                        onChange={(e) =>
+                          setWorkExpForm((prev) => ({ ...prev, endDate: e.target.value }))
+                        }
+                        className="w-full h-10 px-3 border border-gray-300 rounded-lg text-sm bg-white focus:border-gray-900 focus:outline-none"
                       />
                     </div>
                   </div>
-                  <div className="mb-4">
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Description</label>
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">
+                      Description
+                    </label>
                     <textarea
                       value={workExpForm.description}
-                      onChange={(e) => setWorkExpForm(prev => ({ ...prev, description: e.target.value }))}
-                      className="w-full h-24 p-3 border-2 border-gray-200 rounded-lg focus:border-green-400 focus:outline-none transition-colors resize-none"
-                      placeholder="Describe your responsibilities and achievements..."
+                      onChange={(e) =>
+                        setWorkExpForm((prev) => ({ ...prev, description: e.target.value }))
+                      }
+                      rows={3}
+                      className="w-full p-3 border border-gray-300 rounded-lg text-sm bg-white focus:border-gray-900 focus:outline-none resize-none"
+                      placeholder="Describe responsibilities and key impact..."
                     />
                   </div>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
                     <button
+                      type="button"
                       onClick={handleAddWorkExperience}
-                      className="bg-green-500 text-white px-4 py-2 rounded-md hover:bg-green-600 transition font-medium"
+                      className="bg-gray-900 text-white px-4 py-2 rounded-lg hover:bg-green-700 transition-colors font-medium text-sm"
                     >
-                      Add Experience
+                      Save Experience
                     </button>
                     <button
+                      type="button"
                       onClick={() => setShowWorkExpForm(false)}
-                      className="bg-gray-300 text-gray-700 px-4 py-2 rounded-md hover:bg-gray-400 transition font-medium"
+                      className="bg-white border border-gray-300 text-gray-700 px-4 py-2 rounded-lg hover:bg-gray-100 transition-colors font-medium text-sm"
                     >
                       Cancel
                     </button>
@@ -637,105 +649,148 @@ function Custom_Profile() {
                 </div>
               )}
 
-              {/* Work Experience List */}
-              <div className="space-y-4">
-                {profileData.workExperience.map((exp) => (
-                  <div key={exp.id} className="bg-gray-50 p-4 rounded-lg border-2 border-gray-200">
-                    <div className="flex justify-between items-start mb-2">
-                      <div>
-                        <h4 className="font-semibold text-gray-900">{exp.jobRole}</h4>
-                        <p className="text-gray-600">{exp.company}</p>
-                        <p className="text-sm text-gray-500">
-                          {exp.startDate} - {exp.endDate || 'Present'}
+              <div className="space-y-3">
+                {profileData.workExperience.length === 0 ? (
+                  <p className="text-sm text-gray-500">No work experience added yet.</p>
+                ) : (
+                  profileData.workExperience.map((exp) => (
+                    <div
+                      key={exp.id}
+                      className="bg-gray-50 p-4 rounded-lg border border-gray-200 flex justify-between items-start gap-3"
+                    >
+                      <div className="min-w-0">
+                        <h3 className="font-semibold text-gray-900 text-sm sm:text-base">
+                          {exp.jobRole}
+                        </h3>
+                        <p className="text-sm text-gray-600">{exp.company}</p>
+                        <p className="text-xs text-gray-500 mt-0.5">
+                          {exp.startDate || 'Start'} &ndash; {exp.endDate || 'Present'}
                         </p>
+                        {exp.description && (
+                          <p className="text-gray-700 text-xs sm:text-sm mt-2">{exp.description}</p>
+                        )}
                       </div>
                       <button
+                        type="button"
                         onClick={() => handleRemoveWorkExperience(exp.id)}
-                        className="text-red-500 hover:text-red-700 transition-colors"
+                        aria-label={`Remove ${exp.jobRole}`}
+                        className="text-red-500 hover:text-red-700 p-1.5 rounded-lg hover:bg-red-50 shrink-0"
                       >
-                        <Trash2 size={18} />
+                        <Trash2 size={16} />
                       </button>
                     </div>
-                    <p className="text-gray-700 text-sm">{exp.description}</p>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
-            </div>
+            </section>
 
             {/* Education */}
-            <div className="bg-white rounded-xl p-6 border-2 border-gray-200">
-              <h3 className="text-lg font-semibold text-gray-900 mb-2">Education Qualification</h3>
-              <p className="text-gray-600 mb-4">Detail your academic background and qualifications</p>
+            <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <div>
+                  <h2 className="text-base font-semibold text-gray-900">
+                    Education &amp; Qualifications
+                  </h2>
+                  <p className="text-xs sm:text-sm text-gray-600">
+                    Detail your degrees, diplomas, or certifications.
+                  </p>
+                </div>
+                {!showEducationForm && (
+                  <button
+                    type="button"
+                    onClick={() => setShowEducationForm(true)}
+                    className="bg-[#87ED82] text-gray-900 px-4 py-2 rounded-lg border border-gray-900 hover:bg-gray-900 hover:text-white transition-colors font-semibold text-xs sm:text-sm inline-flex items-center gap-1.5"
+                  >
+                    <Plus size={16} />
+                    Add Education
+                  </button>
+                )}
+              </div>
 
-              {!showEducationForm ? (
-                <button
-                  onClick={() => setShowEducationForm(true)}
-                  className="bg-green-300 text-gray-900 px-6 py-2 rounded-md border-2 border-gray-900 hover:bg-gray-950 hover:text-white transition font-medium mb-4 flex items-center gap-2"
-                >
-                  <Plus size={18} />
-                  Add Education
-                </button>
-              ) : (
-                <div className="bg-gray-50 p-4 rounded-lg border-2 border-gray-200 mb-4">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+              {showEducationForm && (
+                <div className="bg-gray-50 p-4 rounded-xl border border-gray-200 mb-4 space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Title</label>
+                      <label className="block text-xs font-medium text-gray-700 mb-1">
+                        Qualification Title *
+                      </label>
                       <input
                         type="text"
                         value={educationForm.title}
-                        onChange={(e) => setEducationForm(prev => ({ ...prev, title: e.target.value }))}
-                        className="w-full p-3 border-2 border-gray-200 rounded-lg focus:border-green-400 focus:outline-none transition-colors"
-                        placeholder="e.g., Bachelor of Science"
+                        onChange={(e) =>
+                          setEducationForm((prev) => ({ ...prev, title: e.target.value }))
+                        }
+                        className="w-full h-10 px-3 border border-gray-300 rounded-lg text-sm bg-white focus:border-gray-900 focus:outline-none"
+                        placeholder="e.g., BSc in Computer Science"
                       />
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">University</label>
+                      <label className="block text-xs font-medium text-gray-700 mb-1">
+                        University / Institution *
+                      </label>
                       <input
                         type="text"
                         value={educationForm.university}
-                        onChange={(e) => setEducationForm(prev => ({ ...prev, university: e.target.value }))}
-                        className="w-full p-3 border-2 border-gray-200 rounded-lg focus:border-green-400 focus:outline-none transition-colors"
+                        onChange={(e) =>
+                          setEducationForm((prev) => ({ ...prev, university: e.target.value }))
+                        }
+                        className="w-full h-10 px-3 border border-gray-300 rounded-lg text-sm bg-white focus:border-gray-900 focus:outline-none"
                         placeholder="e.g., University of Colombo"
                       />
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Start Date</label>
+                      <label className="block text-xs font-medium text-gray-700 mb-1">
+                        Start Date
+                      </label>
                       <input
                         type="date"
                         value={educationForm.startDate}
-                        onChange={(e) => setEducationForm(prev => ({ ...prev, startDate: e.target.value }))}
-                        className="w-full p-3 border-2 border-gray-200 rounded-lg focus:border-green-400 focus:outline-none transition-colors"
+                        onChange={(e) =>
+                          setEducationForm((prev) => ({ ...prev, startDate: e.target.value }))
+                        }
+                        className="w-full h-10 px-3 border border-gray-300 rounded-lg text-sm bg-white focus:border-gray-900 focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">End Date</label>
+                      <label className="block text-xs font-medium text-gray-700 mb-1">
+                        End Date
+                      </label>
                       <input
                         type="date"
                         value={educationForm.endDate}
-                        onChange={(e) => setEducationForm(prev => ({ ...prev, endDate: e.target.value }))}
-                        className="w-full p-3 border-2 border-gray-200 rounded-lg focus:border-green-400 focus:outline-none transition-colors"
+                        onChange={(e) =>
+                          setEducationForm((prev) => ({ ...prev, endDate: e.target.value }))
+                        }
+                        className="w-full h-10 px-3 border border-gray-300 rounded-lg text-sm bg-white focus:border-gray-900 focus:outline-none"
                       />
                     </div>
                   </div>
-                  <div className="mb-4">
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Description</label>
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">
+                      Description
+                    </label>
                     <textarea
                       value={educationForm.description}
-                      onChange={(e) => setEducationForm(prev => ({ ...prev, description: e.target.value }))}
-                      className="w-full h-24 p-3 border-2 border-gray-200 rounded-lg focus:border-green-400 focus:outline-none transition-colors resize-none"
-                      placeholder="Describe your academic achievements..."
+                      onChange={(e) =>
+                        setEducationForm((prev) => ({ ...prev, description: e.target.value }))
+                      }
+                      rows={3}
+                      className="w-full p-3 border border-gray-300 rounded-lg text-sm bg-white focus:border-gray-900 focus:outline-none resize-none"
+                      placeholder="Academic highlights, honors, or coursework..."
                     />
                   </div>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
                     <button
+                      type="button"
                       onClick={handleAddEducation}
-                      className="bg-green-500 text-white px-4 py-2 rounded-md hover:bg-green-600 transition font-medium"
+                      className="bg-gray-900 text-white px-4 py-2 rounded-lg hover:bg-green-700 transition-colors font-medium text-sm"
                     >
-                      Add Education
+                      Save Education
                     </button>
                     <button
+                      type="button"
                       onClick={() => setShowEducationForm(false)}
-                      className="bg-gray-300 text-gray-700 px-4 py-2 rounded-md hover:bg-gray-400 transition font-medium"
+                      className="bg-white border border-gray-300 text-gray-700 px-4 py-2 rounded-lg hover:bg-gray-100 transition-colors font-medium text-sm"
                     >
                       Cancel
                     </button>
@@ -743,224 +798,264 @@ function Custom_Profile() {
                 </div>
               )}
 
-              {/* Education List */}
-              <div className="space-y-4">
-                {profileData.education.map((edu) => (
-                  <div key={edu.id} className="bg-gray-50 p-4 rounded-lg border-2 border-gray-200">
-                    <div className="flex justify-between items-start mb-2">
-                      <div>
-                        <h4 className="font-semibold text-gray-900">{edu.title}</h4>
-                        <p className="text-gray-600">{edu.university}</p>
-                        <p className="text-sm text-gray-500">
-                          {edu.startDate} - {edu.endDate || 'Present'}
+              <div className="space-y-3">
+                {profileData.education.length === 0 ? (
+                  <p className="text-sm text-gray-500">No education qualifications added yet.</p>
+                ) : (
+                  profileData.education.map((edu) => (
+                    <div
+                      key={edu.id}
+                      className="bg-gray-50 p-4 rounded-lg border border-gray-200 flex justify-between items-start gap-3"
+                    >
+                      <div className="min-w-0">
+                        <h3 className="font-semibold text-gray-900 text-sm sm:text-base">
+                          {edu.title}
+                        </h3>
+                        <p className="text-sm text-gray-600">{edu.university}</p>
+                        <p className="text-xs text-gray-500 mt-0.5">
+                          {edu.startDate || 'Start'} &ndash; {edu.endDate || 'Present'}
                         </p>
+                        {edu.description && (
+                          <p className="text-gray-700 text-xs sm:text-sm mt-2">{edu.description}</p>
+                        )}
                       </div>
                       <button
+                        type="button"
                         onClick={() => handleRemoveEducation(edu.id)}
-                        className="text-red-500 hover:text-red-700 transition-colors"
+                        aria-label={`Remove ${edu.title}`}
+                        className="text-red-500 hover:text-red-700 p-1.5 rounded-lg hover:bg-red-50 shrink-0"
                       >
-                        <Trash2 size={18} />
+                        <Trash2 size={16} />
                       </button>
                     </div>
-                    <p className="text-gray-700 text-sm">{edu.description}</p>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
-            </div>
+            </section>
           </div>
 
-          {/* Right Column - Contact, Skills, Languages, Documents */}
-          <div className="flex flex-col gap-6">
-            
-            {/* Full Name */}
-            <div className="bg-white rounded-xl p-6 border-2 border-gray-200">
-              <label className="block text-sm font-medium text-gray-700 mb-2">Full Name</label>
-              <input
-                type="text"
-                value={profileData.fullName}
-                onChange={(e) => setProfileData(prev => ({ ...prev, fullName: e.target.value }))}
-                className="w-full p-3 border-2 border-gray-200 rounded-lg focus:border-green-400 focus:outline-none transition-colors"
-                placeholder="Enter your full name"
-              />
-            </div>
-
-            {/* Contact Information */}
-            <div className="bg-white rounded-xl p-6 border-2 border-gray-200">
-              <h3 className="text-lg font-semibold text-gray-900 mb-2 flex items-center gap-2">
-                <Mail size={18} />
-                Contact Information
-              </h3>
-              <p className="text-gray-600 mb-4">Keep your contact details up-to-date for potential employers</p>
-              
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
-                  <input
-                    type="email"
-                    value={profileData.email}
-                    onChange={(e) => setProfileData(prev => ({ ...prev, email: e.target.value }))}
-                    className="w-full p-3 border-2 border-gray-200 rounded-lg focus:border-green-400 focus:outline-none transition-colors"
-                    placeholder="your.email@example.com"
-                    disabled
-                  />
-                  <p className="text-xs text-gray-500 mt-1">Email cannot be changed</p>
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Phone Number</label>
-                  <input
-                    type="tel"
-                    value={profileData.phone}
-                    onChange={(e) => setProfileData(prev => ({ ...prev, phone: e.target.value }))}
-                    className="w-full p-3 border-2 border-gray-200 rounded-lg focus:border-green-400 focus:outline-none transition-colors"
-                    placeholder="+94 XX XXX XXXX"
-                  />
-                </div>
+          {/* Right Column */}
+          <div className="space-y-6">
+            {/* Full Name & Contact */}
+            <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200 space-y-4">
+              <h2 className="text-base font-semibold text-gray-900 flex items-center gap-2">
+                <Mail size={17} className="text-green-700" />
+                Personal &amp; Contact Details
+              </h2>
+              <div>
+                <label htmlFor="seeker-fullname" className="block text-xs font-medium text-gray-700 mb-1">
+                  Full Name *
+                </label>
+                <input
+                  id="seeker-fullname"
+                  type="text"
+                  value={profileData.fullName}
+                  onChange={(e) =>
+                    setProfileData((prev) => ({ ...prev, fullName: e.target.value }))
+                  }
+                  className="w-full h-10 px-3 border border-gray-300 rounded-lg text-sm focus:border-gray-900 focus:outline-none"
+                  placeholder="Enter your full name"
+                  required
+                />
               </div>
-            </div>
+              <div>
+                <label htmlFor="seeker-email" className="block text-xs font-medium text-gray-700 mb-1">
+                  Email Address
+                </label>
+                <input
+                  id="seeker-email"
+                  type="email"
+                  value={profileData.email}
+                  disabled
+                  className="w-full h-10 px-3 border border-gray-200 bg-gray-50 rounded-lg text-sm text-gray-500 cursor-not-allowed"
+                />
+              </div>
+              <div>
+                <label htmlFor="seeker-phone" className="block text-xs font-medium text-gray-700 mb-1">
+                  Phone Number
+                </label>
+                <input
+                  id="seeker-phone"
+                  type="tel"
+                  value={profileData.phone}
+                  onChange={(e) => setProfileData((prev) => ({ ...prev, phone: e.target.value }))}
+                  className="w-full h-10 px-3 border border-gray-300 rounded-lg text-sm focus:border-gray-900 focus:outline-none"
+                  placeholder="+94 7X XXX XXXX"
+                />
+              </div>
+            </section>
 
             {/* Skills */}
-            <div className="bg-white rounded-xl p-6 border-2 border-gray-200">
-              <h3 className="text-lg font-semibold text-gray-900 mb-2">Skills</h3>
-              <p className="text-gray-600 mb-4">Add or remove skills that highlight your experience</p>
-              
-              <div className="flex gap-2 mb-4">
+            <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
+              <h2 className="text-base font-semibold text-gray-900 mb-1">Skills</h2>
+              <p className="text-xs text-gray-600 mb-3">
+                Used directly by HireHive&apos;s AI eligibility and skill-gap tools.
+              </p>
+
+              <div className="flex gap-2 mb-3">
                 <input
                   type="text"
                   value={newSkill}
                   onChange={(e) => setNewSkill(e.target.value)}
-                  onKeyPress={(e) => e.key === 'Enter' && handleAddSkill()}
-                  className="flex-1 p-3 border-2 border-gray-200 rounded-lg focus:border-green-400 focus:outline-none transition-colors"
-                  placeholder="Add a skill"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddSkill();
+                    }
+                  }}
+                  className="flex-1 min-w-0 h-10 px-3 border border-gray-300 rounded-lg text-sm focus:border-gray-900 focus:outline-none"
+                  placeholder="e.g., React, SQL"
                 />
                 <button
+                  type="button"
                   onClick={handleAddSkill}
-                  className="bg-green-500 text-white px-4 py-2 rounded-md hover:bg-green-600 transition font-medium"
+                  className="bg-gray-900 text-white px-4 rounded-lg hover:bg-green-700 transition-colors text-sm font-medium shrink-0"
                 >
                   Add
                 </button>
               </div>
-              
+
               <div className="flex flex-wrap gap-2">
                 {profileData.skills.map((skill, index) => (
-                  <div
-                    key={index}
-                    className="bg-green-100 text-green-800 px-3 py-2 rounded-lg flex items-center gap-2 group hover:bg-green-200 transition-colors"
+                  <span
+                    key={`${skill}-${index}`}
+                    className="bg-green-50 text-green-900 border border-green-200 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium inline-flex items-center gap-1.5"
                   >
                     <span>{skill}</span>
                     <button
+                      type="button"
                       onClick={() => handleRemoveSkill(skill)}
-                      className="text-green-600 hover:text-green-800 transition-colors opacity-0 group-hover:opacity-100"
+                      aria-label={`Remove ${skill}`}
+                      className="text-green-700 hover:text-red-600 transition-colors"
                     >
-                      <X size={14} />
+                      <X size={13} />
                     </button>
-                  </div>
+                  </span>
                 ))}
               </div>
-            </div>
+            </section>
 
             {/* Languages */}
-            <div className="bg-white rounded-xl p-6 border-2 border-gray-200">
-              <h3 className="text-lg font-semibold text-gray-900 mb-2 flex items-center gap-2">
-                <Languages size={18} />
+            <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
+              <h2 className="text-base font-semibold text-gray-900 mb-1 flex items-center gap-2">
+                <Languages size={17} className="text-green-700" />
                 Languages
-              </h3>
-              <p className="text-gray-600 mb-4">Add languages you are proficient in</p>
-              
-              <div className="flex gap-2 mb-4">
+              </h2>
+              <p className="text-xs text-gray-600 mb-3">Add languages you communicate in.</p>
+
+              <div className="flex gap-2 mb-3">
                 <input
                   type="text"
                   value={newLanguage}
                   onChange={(e) => setNewLanguage(e.target.value)}
-                  onKeyPress={(e) => e.key === 'Enter' && handleAddLanguage()}
-                  className="flex-1 p-3 border-2 border-gray-200 rounded-lg focus:border-green-400 focus:outline-none transition-colors"
-                  placeholder="Add a language"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddLanguage();
+                    }
+                  }}
+                  className="flex-1 min-w-0 h-10 px-3 border border-gray-300 rounded-lg text-sm focus:border-gray-900 focus:outline-none"
+                  placeholder="e.g., English"
                 />
                 <button
+                  type="button"
                   onClick={handleAddLanguage}
-                  className="bg-green-500 text-white px-4 py-2 rounded-md hover:bg-green-600 transition font-medium"
+                  className="bg-gray-900 text-white px-4 rounded-lg hover:bg-green-700 transition-colors text-sm font-medium shrink-0"
                 >
                   Add
                 </button>
               </div>
-              
+
               <div className="flex flex-wrap gap-2">
                 {profileData.languages.map((language, index) => (
-                  <div
-                    key={index}
-                    className="bg-blue-100 text-blue-800 px-3 py-2 rounded-lg flex items-center gap-2 group hover:bg-blue-200 transition-colors"
+                  <span
+                    key={`${language}-${index}`}
+                    className="bg-blue-50 text-blue-900 border border-blue-200 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium inline-flex items-center gap-1.5"
                   >
                     <span>{language}</span>
                     <button
+                      type="button"
                       onClick={() => handleRemoveLanguage(language)}
-                      className="text-blue-600 hover:text-blue-800 transition-colors opacity-0 group-hover:opacity-100"
+                      aria-label={`Remove ${language}`}
+                      className="text-blue-700 hover:text-red-600 transition-colors"
                     >
-                      <X size={14} />
+                      <X size={13} />
                     </button>
-                  </div>
+                  </span>
                 ))}
               </div>
-            </div>
+            </section>
 
             {/* Documents */}
-            <div className="bg-white rounded-xl p-6 border-2 border-gray-200">
-              <h3 className="text-lg font-semibold text-gray-900 mb-2 flex items-center gap-2">
-                <FileText size={18} />
-                Documents
-              </h3>
-              <p className="text-gray-600 mb-4">Upload your CV and Cover Letter</p>
-              
-              <div className="space-y-4">
-                <div>
-                  <input
-                    type="file"
-                    ref={cvRef}
-                    onChange={(e) => handleDocumentUpload('cv', e.target.files[0])}
-                    accept=".pdf,.doc,.docx"
-                    className="hidden"
-                  />
-                  <button
-                    onClick={() => cvRef.current?.click()}
-                    className="w-full bg-green-300 text-gray-900 py-2 rounded-md border-2 border-gray-900 hover:bg-gray-950 hover:text-white transition font-medium mb-2"
-                  >
-                    Upload CV
-                  </button>
-                  {profileData.documents.cv && (
-                    <p className="text-sm text-gray-600 text-center">
-                      {profileData.documents.cv.name} 
-                    </p>
-                  )}
-                </div>
-                
-                <div>
-                  <input
-                    type="file"
-                    ref={coverLetterRef}
-                    onChange={(e) => handleDocumentUpload('coverLetter', e.target.files[0])}
-                    accept=".pdf,.doc,.docx"
-                    className="hidden"
-                  />
-                  <button
-                    onClick={() => coverLetterRef.current?.click()}
-                    className="w-full bg-green-300 text-gray-900 py-2 rounded-md border-2 border-gray-900 hover:bg-gray-950 hover:text-white transition font-medium mb-2"
-                  >
-                    Upload Cover Letter
-                  </button>
-                  {profileData.documents.coverLetter && (
-                    <p className="text-sm text-gray-600 text-center">
-                      {profileData.documents.coverLetter.name}
-                    </p>
-                  )}
-                </div>
+            <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200 space-y-4">
+              <div>
+                <h2 className="text-base font-semibold text-gray-900 flex items-center gap-2">
+                  <FileText size={17} className="text-green-700" />
+                  Documents
+                </h2>
+                <p className="text-xs text-gray-600 mt-0.5">PDF, DOC, or DOCX (Max 10MB)</p>
               </div>
-            </div>
 
-            {/* Save Profile Button */}
+              <div>
+                <input
+                  type="file"
+                  ref={cvRef}
+                  onChange={(e) => handleDocumentChange('cv', e.target.files?.[0])}
+                  accept=".pdf,.doc,.docx"
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => cvRef.current?.click()}
+                  className="w-full bg-[#87ED82] text-gray-900 py-2.5 px-4 rounded-lg border border-gray-900 hover:bg-gray-900 hover:text-white transition-colors font-semibold text-sm"
+                >
+                  {cvFile || existingCvUrl ? 'Replace CV' : 'Upload CV'}
+                </button>
+                {(cvFile || existingCvUrl) && (
+                  <p className="text-xs text-green-700 mt-1.5 flex items-center justify-center gap-1 truncate">
+                    <CheckCircle2 size={13} className="shrink-0" />
+                    <span className="truncate">{cvFile ? cvFile.name : 'CV uploaded on file'}</span>
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <input
+                  type="file"
+                  ref={coverLetterRef}
+                  onChange={(e) => handleDocumentChange('coverLetter', e.target.files?.[0])}
+                  accept=".pdf,.doc,.docx"
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => coverLetterRef.current?.click()}
+                  className="w-full bg-white text-gray-900 py-2.5 px-4 rounded-lg border border-gray-900 hover:bg-gray-900 hover:text-white transition-colors font-semibold text-sm"
+                >
+                  {coverLetterFile || existingCoverUrl
+                    ? 'Replace Cover Letter'
+                    : 'Upload Cover Letter'}
+                </button>
+                {(coverLetterFile || existingCoverUrl) && (
+                  <p className="text-xs text-green-700 mt-1.5 flex items-center justify-center gap-1 truncate">
+                    <CheckCircle2 size={13} className="shrink-0" />
+                    <span className="truncate">
+                      {coverLetterFile ? coverLetterFile.name : 'Cover letter uploaded on file'}
+                    </span>
+                  </p>
+                )}
+              </div>
+            </section>
+
+            {/* Save Button */}
             <button
+              type="button"
               onClick={handleSaveProfile}
-              disabled={loading}
-              className="w-full bg-green-500 text-white py-3 rounded-md border-2 border-green-600 hover:bg-green-600 transition font-semibold text-lg disabled:opacity-50 disabled:cursor-not-allowed"
+              disabled={saving}
+              className="w-full h-12 bg-gray-900 text-white rounded-xl hover:bg-green-700 transition-colors font-semibold text-sm sm:text-base disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-sm"
             >
-              {loading ? 'Saving...' : (profileExists ? 'Update Profile' : 'Save Profile')}
+              {saving && <Loader2 size={17} className="animate-spin" />}
+              {saving ? 'Saving Profile...' : profileExists ? 'Update Profile' : 'Save Profile'}
             </button>
           </div>
         </div>

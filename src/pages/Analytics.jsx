@@ -1,18 +1,15 @@
-import React, { useState, useEffect } from 'react';
-import { useAuth } from '../contexts/AuthContext';
-import { supabase } from '../supabaseClient';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   TrendingUp,
-  TrendingDown,
   Briefcase,
   Users,
   UserCheck,
   BarChart3,
   PieChart,
-  Building
+  Building,
+  AlertCircle,
+  RefreshCw,
 } from 'lucide-react';
-
-// Import Chart.js components
 import {
   Chart as ChartJS,
   CategoryScale,
@@ -24,8 +21,10 @@ import {
   ArcElement,
 } from 'chart.js';
 import { Pie, Bar } from 'react-chartjs-2';
+import { useAuth } from '../contexts/useAuth';
+import { supabase, supabaseConfigError } from '../supabaseClient';
+import LoadingSpinner from '../components/LoadingSpinner';
 
-// Register Chart.js components
 ChartJS.register(
   CategoryScale,
   LinearScale,
@@ -36,565 +35,405 @@ ChartJS.register(
   ArcElement
 );
 
+const StatCard = ({ title, value, subtitle, icon, isPercentage = false }) => (
+  <div className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200 hover:shadow-md transition-shadow">
+    <div className="flex items-center justify-between mb-4">
+      <div className="p-2.5 bg-green-100 rounded-lg">{icon}</div>
+      {subtitle && (
+        <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-gray-100 text-gray-700">
+          {subtitle}
+        </span>
+      )}
+    </div>
+    <div className="text-2xl sm:text-3xl font-bold text-gray-900 mb-1">
+      {isPercentage ? `${value}%` : value.toLocaleString()}
+    </div>
+    <p className="text-gray-600 text-sm">{title}</p>
+  </div>
+);
+
 function Analytics() {
   const { user } = useAuth();
-  const [employerId, setEmployerId] = useState(null);
   const [employerData, setEmployerData] = useState(null);
   const [stats, setStats] = useState({
     totalJobs: 0,
+    activeJobs: 0,
     totalApplications: 0,
+    shortlistedCandidates: 0,
     selectedCandidates: 0,
-    successRate: 0,
-    jobsChange: 0,
-    applicationsChange: 0,
-    selectedChange: 0,
-    successRateChange: 0
+    interviewRate: 0,
   });
-  const [applicationDistribution, setApplicationDistribution] = useState([
-    { status: 'Applied', count: 0, percentage: 0 },
-    { status: 'Short Listed', count: 0, percentage: 0 },
-    { status: 'Selected for Interview', count: 0, percentage: 0 }
-  ]);
-  const [hiresByCategory, setHiresByCategory] = useState([]);
+  const [applicationDistribution, setApplicationDistribution] = useState([]);
+  const [applicationsByJob, setApplicationsByJob] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
 
-  // Get employer ID and data
-  useEffect(() => {
-    const getEmployerData = async () => {
-      if (user) {
-        try {
-          console.log('Fetching employer data for user:', user.id);
-          const { data, error } = await supabase
-            .from('Employers')
-            .select('*')
-            .eq('User_id', user.id)
-            .single();
+  const loadAnalytics = useCallback(async () => {
+    if (!user) return;
+    if (!supabase) {
+      setError(supabaseConfigError || 'Database connection is not configured.');
+      setLoading(false);
+      return;
+    }
 
-          if (data && !error) {
-            console.log('Employer found:', data);
-            setEmployerId(data.EmployerID);
-            setEmployerData(data);
-          } else {
-            console.error('No employer found for user:', user.id, error);
-            setLoading(false);
-          }
-        } catch (error) {
-          console.error('Error fetching employer data:', error);
-          setLoading(false);
-        }
-      }
-    };
+    setLoading(true);
+    setError(null);
 
-    getEmployerData();
-  }, [user]);
+    try {
+      const { data: employer, error: empErr } = await supabase
+        .from('Employers')
+        .select('*')
+        .eq('User_id', user.id)
+        .maybeSingle();
 
-  // Fetch analytics data for the specific employer
-  useEffect(() => {
-    const fetchAnalytics = async () => {
-      if (!employerId) {
-        console.log('No employer ID available');
-        setLoading(false);
+      if (empErr) throw empErr;
+      if (!employer) {
+        setEmployerData(null);
         return;
       }
 
-      setLoading(true);
-      try {
-        console.log('Fetching analytics for employer ID:', employerId);
+      setEmployerData(employer);
 
-        // Fetch all jobs for this specific employer
-        const { data: allJobs, error: jobsError } = await supabase
+      // Single parallel fetch (eliminates broken Created_At column and N+1 job loop)
+      const [jobsRes, appsRes] = await Promise.all([
+        supabase
           .from('Jobs')
-          .select('JobID, Title, Created_At, PostedAt')
-          .eq('EmployerID', employerId);
-
-        if (jobsError) {
-          console.error('Error fetching jobs:', jobsError);
-          throw jobsError;
-        }
-
-        console.log('Jobs found for employer:', allJobs);
-
-        // Calculate job statistics for this employer
-        const totalJobs = allJobs?.length || 0;
-        
-        // For demo purposes, calculate changes
-        const jobsChange = totalJobs > 0 ? 25 : 0;
-
-        // Fetch all applications for this specific employer
-        const { data: allApplications, error: appsError } = await supabase
+          .select('JobID, Title, Status, PostedAt')
+          .eq('EmployerID', employer.EmployerID),
+        supabase
           .from('Applications')
-          .select('*')
-          .eq('Employer_id', employerId);
+          .select('ApplicationID, Job_id, Status, Applied_date')
+          .eq('Employer_id', employer.EmployerID),
+      ]);
 
-        if (appsError) {
-          console.error('Error fetching applications:', appsError);
-          throw appsError;
+      if (jobsRes.error) throw jobsRes.error;
+      if (appsRes.error) throw appsRes.error;
+
+      const allJobs = jobsRes.data || [];
+      const allApplications = appsRes.data || [];
+
+      const totalJobs = allJobs.length;
+      const activeJobs = allJobs.filter((j) => j.Status === 'Active').length;
+      const totalApplications = allApplications.length;
+      const shortlistedCandidates = allApplications.filter(
+        (a) => a.Status === 'Short Listed'
+      ).length;
+      const selectedCandidates = allApplications.filter(
+        (a) => a.Status === 'Selected for Interview'
+      ).length;
+      const interviewRate =
+        totalApplications > 0 ? Math.round((selectedCandidates / totalApplications) * 100) : 0;
+
+      setStats({
+        totalJobs,
+        activeJobs,
+        totalApplications,
+        shortlistedCandidates,
+        selectedCandidates,
+        interviewRate,
+      });
+
+      // Application status distribution
+      const statusCounts = {
+        Applied: 0,
+        'Short Listed': 0,
+        'Selected for Interview': 0,
+        Rejected: 0,
+      };
+
+      allApplications.forEach((app) => {
+        if (Object.prototype.hasOwnProperty.call(statusCounts, app.Status)) {
+          statusCounts[app.Status] += 1;
+        } else if (app.Status) {
+          statusCounts.Applied += 1;
         }
+      });
 
-        console.log('Applications found for employer:', allApplications);
-
-        // Calculate application statistics for this employer
-        const totalApplications = allApplications?.length || 0;
-        const applicationsChange = totalApplications > 0 ? 15 : 0;
-
-        // Calculate selected candidates for this employer
-        const selectedCandidates = allApplications?.filter(app => 
-          app.Status === 'Selected for Interview'
-        ).length || 0;
-
-        const selectedChange = selectedCandidates > 0 ? 10 : 0;
-
-        // Calculate success rate for this employer
-        const successRate = totalApplications > 0 ? 
-          (selectedCandidates / totalApplications) * 100 : 0;
-
-        const successRateChange = successRate > 0 ? 8 : 0;
-
-        // Update stats
-        setStats({
-          totalJobs,
-          totalApplications,
-          selectedCandidates,
-          successRate: Math.round(successRate),
-          jobsChange: Math.round(jobsChange),
-          applicationsChange: Math.round(applicationsChange),
-          selectedChange: Math.round(selectedChange),
-          successRateChange: Math.round(successRateChange)
-        });
-
-        // Application status distribution for this employer
-        const statusCounts = {
-          'Applied': 0,
-          'Short Listed': 0,
-          'Selected for Interview': 0
-        };
-
-        allApplications?.forEach(app => {
-          if (statusCounts.hasOwnProperty(app.Status)) {
-            statusCounts[app.Status]++;
-          } else if (app.Status && app.Status !== 'Rejected') {
-            statusCounts['Applied']++;
-          }
-        });
-
-        const distribution = Object.entries(statusCounts).map(([status, count]) => ({
+      setApplicationDistribution(
+        Object.entries(statusCounts).map(([status, count]) => ({
           status,
           count,
-          percentage: totalApplications > 0 ? (count / totalApplications) * 100 : 0
-        }));
+          percentage: totalApplications > 0 ? Math.round((count / totalApplications) * 100) : 0,
+        }))
+      );
 
-        setApplicationDistribution(distribution);
-        console.log('Application distribution for employer:', distribution);
-
-        // Hires by job category for this employer
-        if (allJobs && allJobs.length > 0) {
-          const categoryData = await Promise.all(
-            allJobs.map(async (job) => {
-              const { data: jobApps, error } = await supabase
-                .from('Applications')
-                .select('*')
-                .eq('Job_id', job.JobID);
-
-              if (error) {
-                console.error(`Error fetching applications for job ${job.JobID}:`, error);
-                return {
-                  category: job.Title || `Job ${job.JobID}`,
-                  applications: 0,
-                  selected: 0
-                };
-              }
-
-              const applications = jobApps || [];
-              const selected = applications.filter(app => app.Status === 'Selected for Interview').length;
-
-              return {
-                category: job.Title || `Job ${job.JobID}`,
-                applications: applications.length,
-                selected: selected
-              };
-            })
-          );
-
-          // Sort by applications
-          const sortedCategoryData = categoryData
-            .filter(item => item.applications > 0)
-            .sort((a, b) => b.applications - a.applications);
-
-          setHiresByCategory(sortedCategoryData);
-          console.log('Hires by category for employer:', sortedCategoryData);
-        } else {
-          setHiresByCategory([]);
+      // Compute per-job counts in memory (O(N) instead of N+1 DB calls)
+      const jobAppStats = {};
+      allApplications.forEach((app) => {
+        if (!jobAppStats[app.Job_id]) {
+          jobAppStats[app.Job_id] = { total: 0, selected: 0 };
         }
-
-      } catch (error) {
-        console.error('Error fetching analytics:', error);
-        
-        // If there's an error, try to fetch data with alternative approach
-        try {
-          console.log('Trying alternative data fetch approach...');
-          
-          // Alternative: Get jobs first, then applications for those jobs
-          const { data: jobs } = await supabase
-            .from('Jobs')
-            .select('JobID, Title')
-            .eq('EmployerID', employerId);
-
-          const jobIds = jobs?.map(job => job.JobID) || [];
-          
-          if (jobIds.length > 0) {
-            const { data: applications } = await supabase
-              .from('Applications')
-              .select('*')
-              .in('Job_id', jobIds);
-
-            console.log('Alternative fetch - Jobs:', jobs);
-            console.log('Alternative fetch - Applications:', applications);
-
-            const totalJobs = jobs.length;
-            const totalApplications = applications?.length || 0;
-            const selectedCandidates = applications?.filter(app => 
-              app.Status === 'Selected for Interview'
-            ).length || 0;
-            const successRate = totalApplications > 0 ? 
-              (selectedCandidates / totalApplications) * 100 : 0;
-
-            setStats({
-              totalJobs,
-              totalApplications,
-              selectedCandidates,
-              successRate: Math.round(successRate),
-              jobsChange: totalJobs > 0 ? 25 : 0,
-              applicationsChange: totalApplications > 0 ? 15 : 0,
-              selectedChange: selectedCandidates > 0 ? 10 : 0,
-              successRateChange: successRate > 0 ? 8 : 0
-            });
-
-            // Distribution
-            const statusCounts = {
-              'Applied': 0,
-              'Short Listed': 0,
-              'Selected for Interview': 0
-            };
-
-            applications?.forEach(app => {
-              if (statusCounts.hasOwnProperty(app.Status)) {
-                statusCounts[app.Status]++;
-              }
-            });
-
-            const distribution = Object.entries(statusCounts).map(([status, count]) => ({
-              status,
-              count,
-              percentage: totalApplications > 0 ? (count / totalApplications) * 100 : 0
-            }));
-
-            setApplicationDistribution(distribution);
-
-            // Category data
-            const categoryData = jobs.map(job => {
-              const jobApplications = applications?.filter(app => app.Job_id === job.JobID) || [];
-              const selected = jobApplications.filter(app => app.Status === 'Selected for Interview').length;
-              
-              return {
-                category: job.Title || `Job ${job.JobID}`,
-                applications: jobApplications.length,
-                selected: selected
-              };
-            }).filter(item => item.applications > 0)
-              .sort((a, b) => b.applications - a.applications);
-
-            setHiresByCategory(categoryData);
-          }
-        } catch (fallbackError) {
-          console.error('Fallback approach also failed:', fallbackError);
+        jobAppStats[app.Job_id].total += 1;
+        if (app.Status === 'Selected for Interview') {
+          jobAppStats[app.Job_id].selected += 1;
         }
-      } finally {
-        setLoading(false);
-      }
-    };
+      });
 
-    if (employerId) {
-      fetchAnalytics();
+      const byJob = allJobs
+        .map((job) => ({
+          category: job.Title || `Job #${job.JobID}`,
+          applications: jobAppStats[job.JobID]?.total || 0,
+          selected: jobAppStats[job.JobID]?.selected || 0,
+        }))
+        .filter((item) => item.applications > 0)
+        .sort((a, b) => b.applications - a.applications)
+        .slice(0, 10);
+
+      setApplicationsByJob(byJob);
+    } catch (err) {
+      console.error('Error fetching analytics:', err);
+      setError('Unable to load analytics data right now.');
+    } finally {
+      setLoading(false);
     }
-  }, [employerId]);
+  }, [user]);
 
-  // Pie Chart Data and Options
-  const pieChartData = {
-    labels: applicationDistribution.map(item => item.status),
-    datasets: [
-      {
-        data: applicationDistribution.map(item => item.count),
-        backgroundColor: [
-          'rgba(74, 222, 128, 0.8)',  // green-400
-          'rgba(134, 239, 172, 0.8)', // green-300
-          'rgba(187, 247, 208, 0.8)', // green-200
-        ],
-        borderColor: [
-          'rgba(74, 222, 128, 1)',
-          'rgba(134, 239, 172, 1)',
-          'rgba(187, 247, 208, 1)',
-        ],
-        borderWidth: 2,
-        hoverOffset: 15,
-      },
-    ],
-  };
+  useEffect(() => {
+    loadAnalytics();
+  }, [loadAnalytics]);
 
-  const pieChartOptions = {
-    responsive: true,
-    maintainAspectRatio: false,
-    plugins: {
-      legend: {
-        position: 'bottom',
-        labels: {
-          padding: 20,
-          usePointStyle: true,
-          pointStyle: 'circle',
-          font: {
-            size: 12,
-            weight: '500',
+  const pieChartData = useMemo(
+    () => ({
+      labels: applicationDistribution.map((item) => item.status),
+      datasets: [
+        {
+          data: applicationDistribution.map((item) => item.count),
+          backgroundColor: [
+            'rgba(59, 130, 246, 0.85)', // Applied - blue
+            'rgba(168, 85, 247, 0.85)', // Short Listed - purple
+            'rgba(34, 197, 94, 0.85)', // Selected for Interview - green
+            'rgba(239, 68, 68, 0.8)', // Rejected - red
+          ],
+          borderColor: ['#2563eb', '#9333ea', '#16a34a', '#dc2626'],
+          borderWidth: 2,
+          hoverOffset: 10,
+        },
+      ],
+    }),
+    [applicationDistribution]
+  );
+
+  const pieChartOptions = useMemo(
+    () => ({
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: {
+          position: 'bottom',
+          labels: {
+            padding: 16,
+            usePointStyle: true,
+            pointStyle: 'circle',
+            font: { size: 12 },
+          },
+        },
+        tooltip: {
+          callbacks: {
+            label(context) {
+              const label = context.label || '';
+              const value = context.raw || 0;
+              const total = context.dataset.data.reduce((a, b) => a + b, 0);
+              const pct = total > 0 ? Math.round((value / total) * 100) : 0;
+              return `${label}: ${value} (${pct}%)`;
+            },
           },
         },
       },
-      tooltip: {
-        callbacks: {
-          label: function(context) {
-            const label = context.label || '';
-            const value = context.raw || 0;
-            const total = context.dataset.data.reduce((a, b) => a + b, 0);
-            const percentage = total > 0 ? Math.round((value / total) * 100) : 0;
-            return `${label}: ${value} (${percentage}%)`;
-          }
-        }
-      },
-    },
-    cutout: '50%',
-  };
+      cutout: '52%',
+    }),
+    []
+  );
 
-  // Bar Chart Data and Options
-  const barChartData = {
-    labels: hiresByCategory.map(item => item.category),
-    datasets: [
-      {
-        label: 'Applications',
-        data: hiresByCategory.map(item => item.applications),
-        backgroundColor: 'rgba(134, 239, 172, 0.8)', // green-300
-        borderColor: 'rgba(74, 222, 128, 1)', // green-400
-        borderWidth: 2,
-        borderRadius: 8,
-        borderSkipped: false,
-      },
-      {
-        label: 'Selected',
-        data: hiresByCategory.map(item => item.selected),
-        backgroundColor: 'rgba(74, 222, 128, 0.8)', // green-400
-        borderColor: 'rgba(34, 197, 94, 1)', // green-500
-        borderWidth: 2,
-        borderRadius: 8,
-        borderSkipped: false,
-      },
-    ],
-  };
+  const barChartData = useMemo(
+    () => ({
+      labels: applicationsByJob.map((item) =>
+        item.category.length > 22 ? `${item.category.slice(0, 22)}...` : item.category
+      ),
+      datasets: [
+        {
+          label: 'Total Applications',
+          data: applicationsByJob.map((item) => item.applications),
+          backgroundColor: 'rgba(135, 237, 130, 0.85)',
+          borderColor: '#16a34a',
+          borderWidth: 1.5,
+          borderRadius: 6,
+        },
+        {
+          label: 'Selected for Interview',
+          data: applicationsByJob.map((item) => item.selected),
+          backgroundColor: 'rgba(26, 26, 26, 0.85)',
+          borderColor: '#111827',
+          borderWidth: 1.5,
+          borderRadius: 6,
+        },
+      ],
+    }),
+    [applicationsByJob]
+  );
 
-  const barChartOptions = {
-    responsive: true,
-    maintainAspectRatio: false,
-    plugins: {
-      legend: {
-        position: 'top',
-        labels: {
-          padding: 15,
-          usePointStyle: true,
-          pointStyle: 'circle',
-          font: {
-            size: 12,
-            weight: '500',
+  const barChartOptions = useMemo(
+    () => ({
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: {
+          position: 'top',
+          labels: {
+            padding: 14,
+            usePointStyle: true,
+            pointStyle: 'circle',
+            font: { size: 12 },
           },
         },
+        tooltip: { mode: 'index', intersect: false },
       },
-      tooltip: {
-        mode: 'index',
-        intersect: false,
-      },
-    },
-    scales: {
-      x: {
-        grid: {
-          display: false,
+      scales: {
+        x: {
+          grid: { display: false },
+          ticks: { maxRotation: 35, minRotation: 0 },
         },
-        ticks: {
-          maxRotation: 45,
-          minRotation: 45,
+        y: {
+          beginAtZero: true,
+          grid: { color: 'rgba(0, 0, 0, 0.08)' },
+          ticks: { precision: 0 },
         },
       },
-      y: {
-        beginAtZero: true,
-        grid: {
-          color: 'rgba(0, 0, 0, 0.1)',
-        },
-        ticks: {
-          stepSize: 1,
-        },
-      },
-    },
-  };
-
-  const StatCard = ({ title, value, change, icon, isPercentage = false }) => (
-    <div className="bg-white rounded-xl p-6 border-2 border-gray-200 hover:shadow-lg transition-shadow">
-      <div className="flex items-center justify-between mb-4">
-        <div className="p-3 bg-green-100 rounded-lg">
-          {icon}
-        </div>
-        <div className={`flex items-center gap-1 text-sm font-medium ${
-          change >= 0 ? 'text-green-600' : 'text-red-600'
-        }`}>
-          {change >= 0 ? <TrendingUp size={16} /> : <TrendingDown size={16} />}
-          {Math.abs(change)}% {change >= 0 ? 'increase' : 'decrease'}
-        </div>
-      </div>
-      <h3 className="text-2xl font-bold text-gray-900 mb-1">
-        {isPercentage ? `${value}%` : value.toLocaleString()}
-      </h3>
-      <p className="text-gray-600 text-sm">{title}</p>
-    </div>
-  );
-
-  const PieChartComponent = () => (
-    <div className="bg-white rounded-xl p-6 border-2 border-gray-200">
-      <h3 className="text-lg font-semibold text-gray-900 mb-4 flex items-center gap-2">
-        <PieChart size={20} className="text-green-600" />
-        Application Status Distribution
-      </h3>
-      <div className="w-full border-b-2 border-b-gray-200 mb-6"></div>
-      <div className="h-80">
-        {applicationDistribution.some(item => item.count > 0) ? (
-          <Pie data={pieChartData} options={pieChartOptions} />
-        ) : (
-          <div className="h-full flex items-center justify-center text-gray-500">
-            <div className="text-center">
-              <PieChart size={48} className="mx-auto mb-2 text-gray-300" />
-              <p>No application data available</p>
-            </div>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-
-  const BarChartComponent = () => (
-    <div className="bg-white rounded-xl p-6 border-2 border-gray-200">
-      <h3 className="text-lg font-semibold text-gray-900 mb-4 flex items-center gap-2">
-        <BarChart3 size={20} className="text-green-600" />
-        Applications by Job Category
-      </h3>
-      <div className="w-full border-b-2 border-b-gray-200 mb-6"></div>
-      <div className="h-80">
-        {hiresByCategory.length > 0 ? (
-          <Bar data={barChartData} options={barChartOptions} />
-        ) : (
-          <div className="h-full flex items-center justify-center text-gray-500">
-            <div className="text-center">
-              <BarChart3 size={48} className="mx-auto mb-2 text-gray-300" />
-              <p>No job category data available</p>
-            </div>
-          </div>
-        )}
-      </div>
-    </div>
+    }),
+    []
   );
 
   if (loading) {
-    return (
-      <div className="min-h-screen bg-gray-50 p-6">
-        <div className="max-w-7xl mx-auto">
-          <h1 className="text-3xl font-bold text-gray-900 mb-8">Analytics Dashboard</h1>
-          <div className="text-center py-16">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-green-600 mx-auto mb-4"></div>
-            <p className="text-gray-600">Loading analytics data...</p>
-          </div>
-        </div>
-      </div>
-    );
+    return <LoadingSpinner fullScreen message="Loading analytics dashboard..." />;
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 p-6">
-      <div className="max-w-7xl mx-auto">
-        {/* Header Section with Company Info */}
-        <div className="mb-8">
-          <div className="flex items-center gap-4 mb-4">
+    <div className="min-h-[calc(100vh-4rem)] bg-gray-50 py-6 sm:py-8">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
             {employerData?.Logo && (
               <img
                 src={employerData.Logo}
                 alt={employerData.CompanyName}
-                className="w-16 h-16 rounded-lg object-cover border-2 border-gray-200"
+                className="w-14 h-14 rounded-xl object-cover border border-gray-200 shrink-0"
               />
             )}
             <div>
-              <h1 className="text-3xl font-bold text-gray-900 mb-2">
-                Analytics Dashboard
-              </h1>
-              <div className="flex items-center gap-2 text-gray-600">
-                <Building size={18} />
-                <span className="text-lg font-medium">{employerData?.CompanyName || 'Your Company'}</span>
+              <h1 className="text-2xl sm:text-3xl font-bold text-gray-900">Analytics Dashboard</h1>
+              <div className="flex items-center gap-1.5 text-gray-600 mt-0.5 text-sm sm:text-base">
+                <Building size={16} className="text-gray-400" />
+                <span className="font-medium">{employerData?.CompanyName || 'Your Company'}</span>
               </div>
             </div>
           </div>
-          <p className="text-gray-600 text-base">Overview Statistics for Your Company</p>
+
+          <button
+            type="button"
+            onClick={loadAnalytics}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-white border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:border-gray-900 hover:text-gray-900 transition-colors self-start sm:self-auto"
+          >
+            <RefreshCw size={15} />
+            Refresh Data
+          </button>
         </div>
 
-        {/* Stats Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-          <StatCard
-            title="Total Job Posts"
-            value={stats.totalJobs}
-            change={stats.jobsChange}
-            icon={<Briefcase size={24} className="text-green-600" />}
-          />
-          <StatCard
-            title="Total Applications"
-            value={stats.totalApplications}
-            change={stats.applicationsChange}
-            icon={<Users size={24} className="text-green-600" />}
-          />
-          <StatCard
-            title="Selected Candidates"
-            value={stats.selectedCandidates}
-            change={stats.selectedChange}
-            icon={<UserCheck size={24} className="text-green-600" />}
-          />
-          <StatCard
-            title="Success Rate"
-            value={stats.successRate}
-            change={stats.successRateChange}
-            icon={<TrendingUp size={24} className="text-green-600" />}
-            isPercentage={true}
-          />
-        </div>
+        {error ? (
+          <div className="bg-white rounded-xl border border-red-200 p-8 text-center">
+            <AlertCircle size={36} className="text-red-500 mx-auto mb-3" />
+            <p className="text-sm text-gray-700 mb-4">{error}</p>
+            <button
+              type="button"
+              onClick={loadAnalytics}
+              className="px-4 py-2 bg-gray-900 text-white rounded-lg text-sm font-medium"
+            >
+              Retry
+            </button>
+          </div>
+        ) : (
+          <>
+            {/* KPI Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+              <StatCard
+                title="Total Job Posts"
+                value={stats.totalJobs}
+                subtitle={`${stats.activeJobs} active`}
+                icon={<Briefcase size={22} className="text-green-700" />}
+              />
+              <StatCard
+                title="Total Applications"
+                value={stats.totalApplications}
+                subtitle={`${stats.shortlistedCandidates} shortlisted`}
+                icon={<Users size={22} className="text-green-700" />}
+              />
+              <StatCard
+                title="Selected for Interview"
+                value={stats.selectedCandidates}
+                subtitle="Interview stage"
+                icon={<UserCheck size={22} className="text-green-700" />}
+              />
+              <StatCard
+                title="Interview Conversion Rate"
+                value={stats.interviewRate}
+                subtitle="Selected / Total"
+                icon={<TrendingUp size={22} className="text-green-700" />}
+                isPercentage
+              />
+            </div>
 
-        {/* Charts Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <PieChartComponent />
-          <BarChartComponent />
-        </div>
+            {/* Charts Grid */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200 min-w-0">
+                <h2 className="text-base sm:text-lg font-bold text-gray-900 pb-3 mb-5 border-b border-gray-100 flex items-center gap-2">
+                  <PieChart size={19} className="text-green-700" />
+                  Application Status Distribution
+                </h2>
+                <div className="relative w-full h-72 sm:h-80">
+                  {applicationDistribution.some((item) => item.count > 0) ? (
+                    <Pie data={pieChartData} options={pieChartOptions} />
+                  ) : (
+                    <div className="h-full flex flex-col items-center justify-center text-gray-500 text-sm">
+                      <PieChart size={40} className="mb-2 text-gray-300" />
+                      <p>No application data available yet.</p>
+                    </div>
+                  )}
+                </div>
+              </section>
 
-        {/* Additional Info */}
-        <div className="mt-8 bg-green-50 rounded-xl p-6 border-2 border-green-200">
-          <h3 className="text-lg font-semibold text-gray-900 mb-2">Analytics Insights</h3>
-          <p className="text-gray-600 text-sm">
-            {stats.totalApplications > 0 ? (
-              `Your company has received ${stats.totalApplications} applications across ${stats.totalJobs} job posts. 
-              Your current success rate is ${stats.successRate}% with ${stats.selectedCandidates} candidates selected for interview.`
-            ) : (
-              'Start posting jobs to see analytics data. Track your hiring performance and make data-driven decisions for your company.'
-            )}
-          </p>
-          {employerData?.Industry && (
-            <p className="text-gray-600 text-sm mt-2">
-              <strong>Industry:</strong> {employerData.Industry}
-            </p>
-          )}
-        </div>
+              <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200 min-w-0">
+                <h2 className="text-base sm:text-lg font-bold text-gray-900 pb-3 mb-5 border-b border-gray-100 flex items-center gap-2">
+                  <BarChart3 size={19} className="text-green-700" />
+                  Applications by Job Opening
+                </h2>
+                <div className="relative w-full h-72 sm:h-80">
+                  {applicationsByJob.length > 0 ? (
+                    <Bar data={barChartData} options={barChartOptions} />
+                  ) : (
+                    <div className="h-full flex flex-col items-center justify-center text-gray-500 text-sm">
+                      <BarChart3 size={40} className="mb-2 text-gray-300" />
+                      <p>No per-job application metrics available yet.</p>
+                    </div>
+                  )}
+                </div>
+              </section>
+            </div>
+
+            {/* Insights Summary */}
+            <section className="bg-green-50 rounded-xl p-5 sm:p-6 border border-green-200">
+              <h2 className="text-base font-bold text-gray-900 mb-1.5">Recruitment Summary</h2>
+              <p className="text-gray-700 text-sm leading-relaxed">
+                {stats.totalApplications > 0
+                  ? `Your company has received ${stats.totalApplications} application${stats.totalApplications === 1 ? '' : 's'} across ${stats.totalJobs} job posting${stats.totalJobs === 1 ? '' : 's'} (${stats.activeJobs} currently active). ${stats.selectedCandidates} candidate${stats.selectedCandidates === 1 ? ' has' : 's have'} progressed to the interview stage (${stats.interviewRate}% conversion).`
+                  : 'Publish active job openings to start collecting applications and tracking recruitment analytics here.'}
+              </p>
+              {employerData?.Industry && (
+                <p className="text-gray-700 text-xs sm:text-sm mt-2">
+                  <strong>Industry:</strong> {employerData.Industry}
+                </p>
+              )}
+            </section>
+          </>
+        )}
       </div>
     </div>
   );

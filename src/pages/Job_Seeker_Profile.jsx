@@ -1,357 +1,384 @@
-import React, { useState, useEffect } from 'react';
-import NavigationBar from '../components/NavigationBar';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft,
-  MapPin,
   Mail,
   Phone,
   Briefcase,
   GraduationCap,
-  BookOpen,
   Award,
   User,
   Calendar,
   FileText,
   Languages,
   ExternalLink,
+  AlertCircle,
+  RefreshCw,
 } from 'lucide-react';
-import { useAuth } from '../contexts/AuthContext';
-import { supabase } from '../supabaseClient';
+import { useAuth } from '../contexts/useAuth';
+import { supabase, supabaseConfigError } from '../supabaseClient';
+import { normalizeStringArray, safeExternalUrl, formatDate } from '../utils/sanitize';
+import LoadingSpinner from '../components/LoadingSpinner';
 
 function Job_Seeker_Profile() {
   const { user } = useAuth();
   const [profileData, setProfileData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
 
-  useEffect(() => {
-    if (user) {
-      loadProfileData();
+  const loadProfileData = useCallback(async () => {
+    if (!user) return;
+    if (!supabase) {
+      setError(supabaseConfigError || 'Database connection is not configured.');
+      setLoading(false);
+      return;
     }
-  }, [user]);
 
-  const loadProfileData = async () => {
+    setLoading(true);
+    setError(null);
+
     try {
-      // Get job seeker profile
-      const { data: profile, error } = await supabase
+      const { data: profile, error: profileErr } = await supabase
         .from('Job_Seekers')
         .select('*')
         .eq('user_id', user.id)
-        .single();
+        .maybeSingle();
 
-      if (error) throw error;
+      if (profileErr) throw profileErr;
 
-      if (profile) {
-        // Get work experience
-        const { data: workExp } = await supabase
-          .from('Work_Experience')
-          .select('*')
-          .eq('job_seeker_id', profile.id);
-
-        // Get education
-        const { data: education } = await supabase
-          .from('Education')
-          .select('*')
-          .eq('job_seeker_id', profile.id);
-
-        setProfileData({
-          ...profile,
-          workExperience: workExp || [],
-          education: education || []
-        });
+      if (!profile) {
+        setProfileData(null);
+        return;
       }
-    } catch (error) {
-      console.error('Error loading profile:', error);
+
+      const [{ data: workExp }, { data: education }] = await Promise.all([
+        supabase.from('Work_Experience').select('*').eq('job_seeker_id', profile.id),
+        supabase.from('Education').select('*').eq('job_seeker_id', profile.id),
+      ]);
+
+      setProfileData({
+        ...profile,
+        skills: normalizeStringArray(profile.skills),
+        languages: normalizeStringArray(profile.languages),
+        workExperience: workExp || [],
+        education: education || [],
+      });
+    } catch (err) {
+      console.error('Error loading job seeker profile:', err);
+      setError('Unable to load your profile right now.');
     } finally {
       setLoading(false);
     }
-  };
+  }, [user]);
+
+  useEffect(() => {
+    loadProfileData();
+  }, [loadProfileData]);
 
   if (loading) {
+    return <LoadingSpinner fullScreen message="Loading your profile..." />;
+  }
+
+  if (error) {
     return (
-      <>
-        <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-          <div className="text-gray-600">Loading profile...</div>
+      <div className="min-h-[calc(100vh-4rem)] bg-gray-50 flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-white rounded-2xl border border-red-200 p-8 text-center">
+          <AlertCircle size={36} className="text-red-500 mx-auto mb-3" />
+          <p className="text-sm text-gray-700 mb-4">{error}</p>
+          <button
+            type="button"
+            onClick={loadProfileData}
+            className="inline-flex items-center gap-2 px-4 py-2 bg-gray-900 text-white rounded-lg text-sm font-medium"
+          >
+            <RefreshCw size={15} />
+            Retry
+          </button>
         </div>
-      </>
+      </div>
     );
   }
 
   if (!profileData) {
     return (
-      <>
-        <div className="min-h-screen bg-gray-50 p-6">
-          <div className="text-center py-16">
-            <h2 className="text-2xl font-bold text-gray-900 mb-4">No Profile Found</h2>
-            <p className="text-gray-600 mb-6">Please create your profile first.</p>
-            <Link
-              to="/custom-profile"
-              className="bg-green-300 text-gray-900 px-6 py-3 rounded-md border-2 border-gray-900 hover:bg-gray-950 hover:text-white transition font-medium"
-            >
-              Create Profile
-            </Link>
-          </div>
+      <div className="min-h-[calc(100vh-4rem)] bg-gray-50 flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-white rounded-2xl border border-gray-200 p-8 text-center">
+          <User size={40} className="mx-auto mb-3 text-gray-300" />
+          <h1 className="text-2xl font-bold text-gray-900 mb-2">No Profile Found</h1>
+          <p className="text-sm text-gray-600 mb-6">
+            Complete your professional profile to unlock one-click applications and AI job matching.
+          </p>
+          <Link
+            to="/custom-profile"
+            className="inline-flex items-center justify-center bg-[#87ED82] text-gray-900 px-6 py-2.5 rounded-lg border border-gray-900 hover:bg-gray-900 hover:text-white transition-colors font-semibold text-sm"
+          >
+            Create Profile
+          </Link>
         </div>
-      </>
+      </div>
     );
   }
 
+  const safeCvLink = safeExternalUrl(profileData.cv_link);
+  const safeCoverLink = safeExternalUrl(profileData.cover_link);
+
   return (
-    <>
-      <div className="min-h-screen w-full p-6 bg-gray-50">
-        
+    <div className="min-h-[calc(100vh-4rem)] w-full bg-gray-50 py-6 sm:py-8">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Back Button */}
-        <div className="w-full mb-6">
+        <div className="mb-5">
           <Link
-            to={"/"}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-white rounded-md border-2 border-gray-200 
-            hover:bg-green-300 hover:border-gray-900 transition-all duration-300 text-gray-700 font-medium"
+            to="/"
+            className="inline-flex items-center gap-2 px-3.5 py-2 bg-white rounded-lg border border-gray-200 hover:border-gray-900 transition-colors text-gray-700 hover:text-gray-900 text-sm font-medium"
           >
-            <ArrowLeft size={18} />
+            <ArrowLeft size={16} />
             Back to Home
           </Link>
         </div>
 
-        {/* Hero Section */}
-        <div className="relative rounded-xl overflow-hidden shadow-sm mb-8 border-2 border-gray-200">
-          <div className="absolute inset-0 bg-gradient-to-r from-black/50 to-black/20 z-10" />
-          <img
-            src={profileData.background_photo || "https://images.unsplash.com/photo-1497366216548-37526070297c?w=1200&h=300&fit=crop"}
-            alt="Profile Background"
-            className="w-full h-48 object-cover"
-          />
-          <div className="absolute bottom-4 left-6 z-20 text-white">
-            <h1 className="text-3xl font-bold mb-1">{profileData.full_name || 'Your Name'}</h1>
-            <p className="text-lg">Professional Profile</p>
+        {/* Hero Banner */}
+        <div className="relative rounded-2xl overflow-hidden shadow-xs mb-6 sm:mb-8 border border-gray-200 bg-gray-900">
+          {profileData.background_photo ? (
+            <img
+              src={profileData.background_photo}
+              alt="Profile cover"
+              className="w-full h-44 sm:h-52 object-cover opacity-80"
+            />
+          ) : (
+            <div className="w-full h-44 sm:h-52 bg-gradient-to-r from-gray-900 via-gray-800 to-green-950" />
+          )}
+          <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent" />
+          <div className="absolute bottom-5 left-5 right-5 text-white">
+            <h1 className="text-2xl sm:text-3xl font-bold leading-tight">
+              {profileData.full_name || 'Your Name'}
+            </h1>
+            <p className="text-sm sm:text-base text-gray-200 mt-1">Job Seeker Profile</p>
           </div>
         </div>
 
         {/* Main Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          
           {/* Left Column */}
-          <div className="lg:col-span-2 flex flex-col gap-6">
-            
-            {/* Profile Overview */}
-            <div className="bg-white rounded-xl p-6 border-2 border-gray-200">
-              <div className="flex items-start gap-4 mb-4">
-                <div className="w-16 h-16 border-2 border-green-400 rounded-full flex items-center justify-center">
-                  <div className="w-12 h-12 rounded-full flex items-center justify-center overflow-hidden">
+          <div className="lg:col-span-2 space-y-6">
+            {/* Overview */}
+            <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
+              <div className="flex flex-col sm:flex-row items-start gap-4">
+                <div className="w-16 h-16 border-2 border-[#87ED82] rounded-full overflow-hidden bg-gray-100 flex items-center justify-center shrink-0">
+                  {profileData.profile_photo ? (
                     <img
-                      src={profileData.profile_photo || "https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=400&h=400&fit=crop&crop=face"}
-                      alt="Profile"
+                      src={profileData.profile_photo}
+                      alt={profileData.full_name || 'Profile photo'}
                       className="w-full h-full object-cover"
                     />
-                  </div>
+                  ) : (
+                    <User size={28} className="text-gray-400" />
+                  )}
                 </div>
-                
-                <div className="flex-1">
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 mb-3">
-                    <h2 className="text-xl font-bold text-gray-900">
-                      {profileData.full_name || 'Your Name'}
-                    </h2>
-                  </div>
-                  
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 mb-4 text-gray-600">
-                    <div className="flex items-center gap-2">
-                      <Mail size={16} />
-                      <span className="text-base">{profileData.email}</span>
-                    </div>
+
+                <div className="flex-1 min-w-0">
+                  <h2 className="text-xl font-bold text-gray-900 mb-2">
+                    {profileData.full_name || 'Your Name'}
+                  </h2>
+
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 mb-4 text-sm text-gray-600">
+                    <span className="inline-flex items-center gap-1.5 break-all">
+                      <Mail size={15} className="text-gray-400 shrink-0" />
+                      {profileData.email}
+                    </span>
                     {profileData.phone_number && (
-                      <div className="flex items-center gap-2">
-                        <Phone size={16} />
-                        <span className="text-base">{profileData.phone_number}</span>
-                      </div>
+                      <span className="inline-flex items-center gap-1.5">
+                        <Phone size={15} className="text-gray-400 shrink-0" />
+                        {profileData.phone_number}
+                      </span>
                     )}
                   </div>
-                  
-                  <div className="w-full border-b-2 border-b-gray-200 mb-4"></div>
-                  
-                  <p className="text-gray-700 text-base leading-relaxed">
-                    {profileData.professional_bio || 'No professional bio provided.'}
+
+                  <p className="text-gray-700 text-sm sm:text-base leading-relaxed border-t border-gray-100 pt-4 whitespace-pre-line">
+                    {profileData.professional_bio || 'No professional bio provided yet.'}
                   </p>
                 </div>
               </div>
-            </div>
+            </section>
 
             {/* Skills */}
-            {profileData.skills && profileData.skills.length > 0 && (
-              <div className="bg-white rounded-xl p-6 border-2 border-gray-200">
-                <h3 className="text-xl font-bold text-gray-900 mb-4 flex items-center gap-2">
-                  <Award size={20} className="text-green-600" />
-                  Skills & Expertise
-                </h3>
-                <div className="w-full border-b-2 border-b-gray-200 mb-6"></div>
-                
-                <div className="flex flex-wrap gap-3">
+            {profileData.skills.length > 0 && (
+              <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
+                <h2 className="text-lg sm:text-xl font-bold text-gray-900 pb-3 mb-4 border-b border-gray-100 flex items-center gap-2">
+                  <Award size={20} className="text-green-700" />
+                  Skills &amp; Expertise
+                </h2>
+                <div className="flex flex-wrap gap-2.5">
                   {profileData.skills.map((skill, index) => (
-                    <div
-                      key={index}
-                      className="bg-green-100 text-green-800 px-4 py-2 rounded-lg font-medium text-sm border border-green-200"
+                    <span
+                      key={`${skill}-${index}`}
+                      className="bg-green-50 text-green-900 px-3.5 py-1.5 rounded-lg font-medium text-sm border border-green-200"
                     >
                       {skill}
-                    </div>
+                    </span>
                   ))}
                 </div>
-              </div>
+              </section>
             )}
 
             {/* Work Experience */}
-            {profileData.workExperience && profileData.workExperience.length > 0 && (
-              <div className="bg-white rounded-xl p-6 border-2 border-gray-200">
-                <h3 className="text-xl font-bold text-gray-900 mb-4 flex items-center gap-2">
-                  <Briefcase size={20} className="text-green-600" />
+            {profileData.workExperience.length > 0 && (
+              <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
+                <h2 className="text-lg sm:text-xl font-bold text-gray-900 pb-3 mb-5 border-b border-gray-100 flex items-center gap-2">
+                  <Briefcase size={20} className="text-green-700" />
                   Work Experience
-                </h3>
-                <div className="w-full border-b-2 border-b-gray-200 mb-6"></div>
-                
-                <div className="space-y-8">
+                </h2>
+                <div className="space-y-6">
                   {profileData.workExperience.map((exp) => (
-                    <div key={exp.id} className="border-l-4 border-green-400 pl-4 ml-2">
-                      <div className="mb-3">
-                        <h4 className="text-lg font-semibold text-gray-900">{exp.role}</h4>
-                        <p className="text-gray-600 font-medium">{exp.company}</p>
-                        <div className="flex items-center gap-2 text-sm text-gray-500 mt-2">
-                          <Calendar size={14} />
-                          <span>
-                            {new Date(exp.from).toLocaleDateString()} - {exp.to ? new Date(exp.to).toLocaleDateString() : 'Present'}
-                          </span>
-                        </div>
+                    <div key={exp.id} className="border-l-4 border-[#87ED82] pl-4">
+                      <h3 className="text-base sm:text-lg font-semibold text-gray-900">
+                        {exp.role}
+                      </h3>
+                      <p className="text-sm text-gray-600 font-medium">{exp.company}</p>
+                      <div className="flex items-center gap-1.5 text-xs text-gray-500 mt-1 mb-2">
+                        <Calendar size={13} />
+                        <span>
+                          {formatDate(exp.from, {}, 'Start date')} &ndash;{' '}
+                          {exp.to ? formatDate(exp.to) : 'Present'}
+                        </span>
                       </div>
-                      <p className="text-gray-700 text-base leading-relaxed">
-                        {exp.description}
-                      </p>
+                      {exp.description && (
+                        <p className="text-gray-700 text-sm leading-relaxed whitespace-pre-line">
+                          {exp.description}
+                        </p>
+                      )}
                     </div>
                   ))}
                 </div>
-              </div>
+              </section>
             )}
 
             {/* Education */}
-            {profileData.education && profileData.education.length > 0 && (
-              <div className="bg-white rounded-xl p-6 border-2 border-gray-200">
-                <h3 className="text-xl font-bold text-gray-900 mb-4 flex items-center gap-2">
-                  <GraduationCap size={20} className="text-green-600" />
-                  Education & Qualifications
-                </h3>
-                <div className="w-full border-b-2 border-b-gray-200 mb-6"></div>
-                
-                <div className="space-y-8">
+            {profileData.education.length > 0 && (
+              <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
+                <h2 className="text-lg sm:text-xl font-bold text-gray-900 pb-3 mb-5 border-b border-gray-100 flex items-center gap-2">
+                  <GraduationCap size={20} className="text-green-700" />
+                  Education &amp; Qualifications
+                </h2>
+                <div className="space-y-6">
                   {profileData.education.map((edu) => (
-                    <div key={edu.id} className="border-l-4 border-green-400 pl-4 ml-2">
-                      <div className="mb-3">
-                        <h4 className="text-lg font-semibold text-gray-900">{edu.title}</h4>
-                        <p className="text-gray-600 font-medium">{edu.university}</p>
-                        <div className="flex items-center gap-2 text-sm text-gray-500 mt-2">
-                          <Calendar size={14} />
-                          <span>
-                            {new Date(edu.from).toLocaleDateString()} - {edu.to ? new Date(edu.to).toLocaleDateString() : 'Present'}
-                          </span>
-                        </div>
+                    <div key={edu.id} className="border-l-4 border-[#87ED82] pl-4">
+                      <h3 className="text-base sm:text-lg font-semibold text-gray-900">
+                        {edu.title}
+                      </h3>
+                      <p className="text-sm text-gray-600 font-medium">{edu.university}</p>
+                      <div className="flex items-center gap-1.5 text-xs text-gray-500 mt-1 mb-2">
+                        <Calendar size={13} />
+                        <span>
+                          {formatDate(edu.from, {}, 'Start date')} &ndash;{' '}
+                          {edu.to ? formatDate(edu.to) : 'Present'}
+                        </span>
                       </div>
-                      <p className="text-gray-700 text-base leading-relaxed">
-                        {edu.description}
-                      </p>
+                      {edu.description && (
+                        <p className="text-gray-700 text-sm leading-relaxed whitespace-pre-line">
+                          {edu.description}
+                        </p>
+                      )}
                     </div>
                   ))}
                 </div>
-              </div>
+              </section>
             )}
           </div>
 
           {/* Right Column */}
-          <div className="flex flex-col gap-6">
-            
+          <div className="space-y-6">
+            {/* Edit Profile CTA */}
+            <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200 text-center">
+              <Link
+                to="/custom-profile"
+                className="w-full bg-[#87ED82] text-gray-900 py-2.5 px-4 rounded-lg border border-gray-900 hover:bg-gray-900 hover:text-white transition-colors font-semibold text-sm flex items-center justify-center gap-2"
+              >
+                <User size={16} />
+                Edit Profile
+              </Link>
+              <p className="text-gray-500 text-xs mt-2.5">
+                Update your skills, work history, photos, and documents.
+              </p>
+            </section>
+
             {/* Languages */}
-            {profileData.languages && profileData.languages.length > 0 && (
-              <div className="bg-white rounded-xl p-6 border-2 border-gray-200">
-                <h3 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2">
-                  <Languages size={18} className="text-green-600" />
+            {profileData.languages.length > 0 && (
+              <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
+                <h2 className="text-base font-bold text-gray-900 pb-3 mb-4 border-b border-gray-100 flex items-center gap-2">
+                  <Languages size={18} className="text-green-700" />
                   Languages
-                </h3>
-                <div className="w-full border-b-2 border-b-gray-200 mb-4"></div>
-                
-                <div className="space-y-4">
+                </h2>
+                <div className="space-y-2.5">
                   {profileData.languages.map((language, index) => (
-                    <div key={index} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg border border-gray-200">
-                      <span className="text-gray-900 font-medium text-base">{language}</span>
-                      <span className="text-green-600 text-sm font-medium">Fluent</span>
+                    <div
+                      key={`${language}-${index}`}
+                      className="flex items-center justify-between p-3 bg-gray-50 rounded-lg border border-gray-100"
+                    >
+                      <span className="text-gray-900 font-medium text-sm">{language}</span>
+                      <span className="text-green-700 text-xs font-semibold">Proficient</span>
                     </div>
                   ))}
                 </div>
-              </div>
+              </section>
             )}
 
             {/* Documents */}
-            <div className="bg-white rounded-xl p-6 border-2 border-gray-200">
-              <h3 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2">
-                <FileText size={18} className="text-green-600" />
+            <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
+              <h2 className="text-base font-bold text-gray-900 pb-3 mb-4 border-b border-gray-100 flex items-center gap-2">
+                <FileText size={18} className="text-green-700" />
                 Documents
-              </h3>
-              <div className="w-full border-b-2 border-b-gray-200 mb-4"></div>
-              
-              <div className="space-y-4">
-                {profileData.cv_link && (
-                  <div className="flex items-center justify-between p-3 bg-gray-50 rounded-lg border border-gray-200">
-                    <div className="flex items-center gap-3">
-                      <FileText size={20} className="text-green-600" />
-                      <div>
-                        <div className="text-gray-900 font-medium text-base">Curriculum Vitae</div>
-                        <div className="text-gray-500 text-sm">CV Document</div>
+              </h2>
+              <div className="space-y-3">
+                {safeCvLink && (
+                  <a
+                    href={safeCvLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-between p-3 bg-gray-50 rounded-lg border border-gray-200 hover:border-green-400 transition-colors"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <FileText size={19} className="text-green-700 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-gray-900 font-medium text-sm truncate">
+                          Curriculum Vitae
+                        </div>
+                        <div className="text-gray-500 text-xs">Open CV Document</div>
                       </div>
                     </div>
-                    <a 
-                      href={profileData.cv_link} 
-                      target="_blank" 
-                      rel="noopener noreferrer"
-                      className="text-green-600 hover:text-green-700 transition-colors"
-                    >
-                      <ExternalLink size={16} />
-                    </a>
-                  </div>
+                    <ExternalLink size={15} className="text-green-700 shrink-0" />
+                  </a>
                 )}
-                
-                {profileData.cover_link && (
-                  <div className="flex items-center justify-between p-3 bg-gray-50 rounded-lg border border-gray-200">
-                    <div className="flex items-center gap-3">
-                      <FileText size={20} className="text-green-600" />
-                      <div>
-                        <div className="text-gray-900 font-medium text-base">Cover Letter</div>
-                        <div className="text-gray-500 text-sm">Cover Letter Document</div>
-                      </div>
-                    </div>
-                    <a 
-                      href={profileData.cover_link} 
-                      target="_blank" 
-                      rel="noopener noreferrer"
-                      className="text-green-600 hover:text-green-700 transition-colors"
-                    >
-                      <ExternalLink size={16} />
-                    </a>
-                  </div>
-                )}
-              </div>
-            </div>
 
-            {/* Edit Profile Button */}
-            <div className="bg-white rounded-xl p-6 border-2 border-gray-200">
-              <div className="text-center">
-                <Link
-                  to="/custom-profile"
-                  className="w-full bg-green-300 text-gray-900 py-3 rounded-md border-2 border-gray-900 hover:bg-gray-950 hover:text-white transition font-semibold text-base flex items-center justify-center gap-2"
-                >
-                  <User size={18} />
-                  Edit Profile
-                </Link>
-                <p className="text-gray-600 text-sm mt-3">
-                  Update your profile information, skills, and documents
-                </p>
+                {safeCoverLink && (
+                  <a
+                    href={safeCoverLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-between p-3 bg-gray-50 rounded-lg border border-gray-200 hover:border-green-400 transition-colors"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <FileText size={19} className="text-green-700 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-gray-900 font-medium text-sm truncate">
+                          Cover Letter
+                        </div>
+                        <div className="text-gray-500 text-xs">Open Cover Letter</div>
+                      </div>
+                    </div>
+                    <ExternalLink size={15} className="text-green-700 shrink-0" />
+                  </a>
+                )}
+
+                {!safeCvLink && !safeCoverLink && (
+                  <p className="text-sm text-gray-500 text-center py-3">
+                    No CV or cover letter uploaded yet.
+                  </p>
+                )}
               </div>
-            </div>
+            </section>
           </div>
         </div>
       </div>
-    </>
+    </div>
   );
 }
 

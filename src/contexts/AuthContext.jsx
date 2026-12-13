@@ -1,184 +1,218 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AuthContext } from './useAuth';
 import { authService } from '../services/authService';
+import { checkUserProfileExists } from '../utils/profileCheck';
 
-const AuthContext = createContext();
-
-export const useAuth = () => {
-  const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error('useAuth must be used within an AuthProvider');
-  }
-  return context;
-};
+const getDeviceInfo = () => ({
+  userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
+  platform: typeof navigator !== 'undefined' ? navigator.platform : '',
+  language: typeof navigator !== 'undefined' ? navigator.language : '',
+  timestamp: new Date().toISOString(),
+});
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [hasProfile, setHasProfile] = useState(false);
+  const [profileId, setProfileId] = useState(null);
+  const [profileLoading, setProfileLoading] = useState(false);
 
-  // Get device info for single device login tracking
-  const getDeviceInfo = () => {
-    return {
-      userAgent: navigator.userAgent,
-      platform: navigator.platform,
-      language: navigator.language,
-      timestamp: new Date().toISOString()
-    };
-  };
+  const refreshProfileStatus = useCallback(async (targetUser) => {
+    const activeUser = targetUser ?? null;
+    if (!activeUser) {
+      setHasProfile(false);
+      setProfileId(null);
+      setProfileLoading(false);
+      return { exists: false, profileId: null };
+    }
+
+    setProfileLoading(true);
+    try {
+      const result = await checkUserProfileExists(activeUser);
+      setHasProfile(result.exists);
+      setProfileId(result.profileId);
+      return result;
+    } catch (error) {
+      console.error('Error refreshing profile status:', error);
+      setHasProfile(false);
+      setProfileId(null);
+      return { exists: false, profileId: null };
+    } finally {
+      setProfileLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    console.log('🔄 AuthProvider initializing with custom authentication...');
-    
+    let isMounted = true;
+
     const initAuth = async () => {
       try {
-        // Get session token from localStorage
         const sessionToken = localStorage.getItem('session_token');
-        
-        if (sessionToken) {
-          console.log('🔍 Found session token, validating...');
-          const currentUser = await authService.getCurrentUser(sessionToken);
-          
-          if (currentUser) {
-            console.log('👤 Valid session found:', currentUser.email);
-            setUser(currentUser);
-          } else {
-            console.log('❌ Invalid session, clearing...');
-            localStorage.removeItem('session_token');
+        if (!sessionToken) {
+          if (isMounted) {
             setUser(null);
+            setHasProfile(false);
+            setProfileId(null);
           }
+          return;
+        }
+
+        const currentUser = await authService.getCurrentUser(sessionToken);
+        if (!isMounted) return;
+
+        if (currentUser) {
+          setUser(currentUser);
+          await refreshProfileStatus(currentUser);
         } else {
-          console.log('👤 No session token found');
+          localStorage.removeItem('session_token');
           setUser(null);
+          setHasProfile(false);
+          setProfileId(null);
         }
       } catch (error) {
-        console.error('❌ Auth initialization error:', error);
-        setUser(null);
+        console.error('Auth initialization error:', error);
+        if (isMounted) {
+          setUser(null);
+          setHasProfile(false);
+          setProfileId(null);
+        }
       } finally {
-        setLoading(false);
+        if (isMounted) {
+          setLoading(false);
+        }
       }
     };
 
     initAuth();
+    return () => {
+      isMounted = false;
+    };
+  }, [refreshProfileStatus]);
+
+  const register = useCallback(async (userData) => {
+    try {
+      return await authService.register(userData);
+    } catch (error) {
+      console.error('Registration error:', error);
+      return { error: error.message || 'Registration failed.' };
+    }
   }, []);
 
-  // Register function
-  const register = async (userData) => {
-    console.log('📝 AuthContext.register called:', userData);
-    setLoading(true);
-    try {
-      const result = await authService.register(userData);
-      console.log('📨 AuthContext.register result:', result);
-      return result;
-    } catch (error) {
-      console.error('❌ AuthContext.register error:', error);
-      return { error: error.message };
-    } finally {
-      setLoading(false);
-    }
-  };
+  const login = useCallback(
+    async (email, password) => {
+      try {
+        const deviceInfo = JSON.stringify(getDeviceInfo());
+        const result = await authService.login(email, password, deviceInfo);
 
-  // Login function
-  const login = async (email, password) => {
-    console.log('🔐 AuthContext.login called:', { email });
-    setLoading(true);
-    try {
-      const deviceInfo = JSON.stringify(getDeviceInfo());
-      const result = await authService.login(email, password, deviceInfo);
-      console.log('📨 AuthContext.login result:', result);
-      
-      if (result.error) {
-        return { error: result.error };
+        if (result.error) {
+          return { error: result.error };
+        }
+
+        localStorage.setItem('session_token', result.data.session_token);
+        setUser(result.data);
+        const profileResult = await refreshProfileStatus(result.data);
+
+        return {
+          success: true,
+          user: result.data,
+          hasProfile: profileResult.exists,
+        };
+      } catch (error) {
+        console.error('Login error:', error);
+        return { error: error.message || 'Login failed.' };
       }
+    },
+    [refreshProfileStatus]
+  );
 
-      // Store session token and set user
-      localStorage.setItem('session_token', result.data.session_token);
-      setUser(result.data);
-      
-      return { success: true, user: result.data };
-    } catch (error) {
-      console.error('❌ AuthContext.login error:', error);
-      return { error: error.message };
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Logout function
-  const logout = async () => {
-    setLoading(true);
+  const logout = useCallback(async () => {
     try {
       const sessionToken = localStorage.getItem('session_token');
       if (sessionToken) {
         await authService.logout(sessionToken);
       }
-      
-      // Clear local storage and state
-      localStorage.removeItem('session_token');
-      setUser(null);
-      
       return { success: true };
     } catch (error) {
-      console.error('❌ AuthContext.logout error:', error);
+      console.error('Logout error:', error);
       return { error: error.message };
     } finally {
-      setLoading(false);
+      localStorage.removeItem('session_token');
+      setUser(null);
+      setHasProfile(false);
+      setProfileId(null);
     }
-  };
+  }, []);
 
-  // Force logout from all devices (for user settings)
-  const forceLogout = async (userId) => {
+  const forceLogout = useCallback(async (userId) => {
     try {
       const result = await authService.forceLogout(userId);
       if (result.success) {
         localStorage.removeItem('session_token');
         setUser(null);
+        setHasProfile(false);
+        setProfileId(null);
       }
       return result;
     } catch (error) {
       return { error: error.message };
     }
-  };
+  }, []);
 
-  // Check if user is logged in on another device
-  const checkLoginStatus = async () => {
+  const checkLoginStatus = useCallback(async () => {
     if (!user) return { isLoggedIn: false };
-    
+
     try {
       const sessionToken = localStorage.getItem('session_token');
       const sessionResult = await authService.validateSession(sessionToken);
-      
+
       if (!sessionResult.valid) {
-        // Session is invalid, logout locally
         localStorage.removeItem('session_token');
         setUser(null);
+        setHasProfile(false);
+        setProfileId(null);
         return { isLoggedIn: false, error: sessionResult.error };
       }
-      
+
       return { isLoggedIn: true, user: sessionResult.user };
     } catch (error) {
       return { isLoggedIn: false, error: error.message };
     }
-  };
+  }, [user]);
 
-  const value = {
-    user,
-    loading,
-    register,
-    login,
-    logout,
-    forceLogout,
-    checkLoginStatus,
-    isAuthenticated: !!user
-  };
-
-  console.log('✅ AuthContext value with custom auth:', { 
-    user: user?.email, 
-    isAuthenticated: !!user,
-    loading 
-  });
-
-  return (
-    <AuthContext.Provider value={value}>
-      {children}
-    </AuthContext.Provider>
+  const refreshCurrentUserProfile = useCallback(
+    () => refreshProfileStatus(user),
+    [refreshProfileStatus, user]
   );
+
+  const value = useMemo(
+    () => ({
+      user,
+      loading,
+      hasProfile,
+      profileId,
+      profileLoading,
+      refreshProfileStatus: refreshCurrentUserProfile,
+      register,
+      login,
+      logout,
+      forceLogout,
+      checkLoginStatus,
+      isAuthenticated: !!user,
+    }),
+    [
+      user,
+      loading,
+      hasProfile,
+      profileId,
+      profileLoading,
+      refreshCurrentUserProfile,
+      register,
+      login,
+      logout,
+      forceLogout,
+      checkLoginStatus,
+    ]
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };

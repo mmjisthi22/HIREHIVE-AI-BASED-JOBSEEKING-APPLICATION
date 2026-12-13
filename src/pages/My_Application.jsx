@@ -1,6 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { useAuth } from '../contexts/AuthContext';
-import { supabase } from '../supabaseClient';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Briefcase,
   Building,
@@ -9,340 +8,375 @@ import {
   DollarSign,
   Clock,
   X,
-  CheckCircle,
-  AlertCircle
+  CheckCircle2,
+  AlertCircle,
+  ExternalLink,
+  RefreshCw,
 } from 'lucide-react';
+import { useAuth } from '../contexts/useAuth';
+import { useToast } from '../contexts/useToast';
+import { supabase, supabaseConfigError } from '../supabaseClient';
+import { formatDate } from '../utils/sanitize';
+import ConfirmDialog from '../components/ConfirmDialog';
+import LoadingSpinner from '../components/LoadingSpinner';
 
-function Applicants_Management() {
+const STATUS_FILTERS = ['All', 'Applied', 'Short Listed', 'Selected for Interview', 'Rejected'];
+
+const getStatusBadge = (status) => {
+  switch (status) {
+    case 'Applied':
+      return { classes: 'bg-blue-50 text-blue-800 border-blue-200', icon: Clock };
+    case 'Short Listed':
+      return { classes: 'bg-purple-50 text-purple-800 border-purple-200', icon: CheckCircle2 };
+    case 'Selected for Interview':
+      return { classes: 'bg-green-50 text-green-800 border-green-200', icon: CheckCircle2 };
+    case 'Rejected':
+      return { classes: 'bg-red-50 text-red-800 border-red-200', icon: X };
+    default:
+      return { classes: 'bg-gray-100 text-gray-800 border-gray-200', icon: Clock };
+  }
+};
+
+function My_Applications() {
   const { user } = useAuth();
+  const toast = useToast();
+
   const [jobSeekerId, setJobSeekerId] = useState(null);
   const [applications, setApplications] = useState([]);
   const [jobs, setJobs] = useState({});
   const [employers, setEmployers] = useState({});
+  const [statusFilter, setStatusFilter] = useState('All');
   const [loading, setLoading] = useState(true);
-  const [withdrawApplication, setWithdrawApplication] = useState(null);
+  const [error, setError] = useState(null);
+  const [withdrawTarget, setWithdrawTarget] = useState(null);
   const [withdrawing, setWithdrawing] = useState(false);
 
-  // Get job seeker ID
-  useEffect(() => {
-    const getJobSeekerId = async () => {
-      if (user) {
-        try {
-          const { data, error } = await supabase
-            .from('Job_Seekers')
-            .select('id')
-            .eq('user_id', user.id)
-            .single();
+  const loadApplications = useCallback(async () => {
+    if (!user) return;
+    if (!supabase) {
+      setError(supabaseConfigError || 'Database connection is not configured.');
+      setLoading(false);
+      return;
+    }
 
-          if (data && !error) {
-            setJobSeekerId(data.id);
-          } else {
-            console.error('No job seeker found for user:', user.id);
-          }
-        } catch (error) {
-          console.error('Error fetching job seeker ID:', error);
-        }
-      }
-    };
+    setLoading(true);
+    setError(null);
 
-    getJobSeekerId();
-  }, [user]);
+    try {
+      const { data: seeker, error: seekerErr } = await supabase
+        .from('Job_Seekers')
+        .select('id')
+        .eq('user_id', user.id)
+        .maybeSingle();
 
-  // Fetch applications and related data
-  useEffect(() => {
-    const fetchApplications = async () => {
-      if (!jobSeekerId) {
-        setLoading(false);
+      if (seekerErr) throw seekerErr;
+      if (!seeker) {
+        setJobSeekerId(null);
+        setApplications([]);
         return;
       }
 
-      setLoading(true);
-      try {
-        console.log('Fetching applications for job seeker:', jobSeekerId);
+      setJobSeekerId(seeker.id);
 
-        // Fetch applications for this job seeker
-        const { data: applicationsData, error: appsError } = await supabase
-          .from('Applications')
-          .select('*')
-          .eq('Job_Seeker_id', jobSeekerId)
-          .order('Applied_date', { ascending: false });
+      const { data: applicationsData, error: appsErr } = await supabase
+        .from('Applications')
+        .select('*')
+        .eq('Job_Seeker_id', seeker.id)
+        .order('Applied_date', { ascending: false });
 
-        if (appsError) throw appsError;
+      if (appsErr) throw appsErr;
 
-        console.log('Applications found:', applicationsData);
+      const list = applicationsData || [];
+      setApplications(list);
 
-        if (applicationsData && applicationsData.length > 0) {
-          // Get unique job IDs and employer IDs
-          const jobIds = [...new Set(applicationsData.map(app => app.Job_id))];
-          const employerIds = [...new Set(applicationsData.map(app => app.Employer_id))];
+      if (list.length > 0) {
+        const jobIds = [...new Set(list.map((a) => a.Job_id).filter(Boolean))];
+        const employerIds = [...new Set(list.map((a) => a.Employer_id).filter(Boolean))];
 
-          // Fetch job details
-          const { data: jobsData, error: jobsError } = await supabase
-            .from('Jobs')
-            .select('*')
-            .in('JobID', jobIds);
+        const [jobsRes, employersRes] = await Promise.all([
+          jobIds.length > 0
+            ? supabase.from('Jobs').select('*').in('JobID', jobIds)
+            : Promise.resolve({ data: [], error: null }),
+          employerIds.length > 0
+            ? supabase.from('Employers').select('*').in('EmployerID', employerIds)
+            : Promise.resolve({ data: [], error: null }),
+        ]);
 
-          if (jobsError) throw jobsError;
+        if (jobsRes.error) throw jobsRes.error;
+        if (employersRes.error) throw employersRes.error;
 
-          const jobsMap = {};
-          jobsData?.forEach(job => {
-            jobsMap[job.JobID] = job;
-          });
-          setJobs(jobsMap);
+        const jobsMap = {};
+        (jobsRes.data || []).forEach((j) => {
+          jobsMap[j.JobID] = j;
+        });
+        setJobs(jobsMap);
 
-          // Fetch employer details
-          const { data: employersData, error: employersError } = await supabase
-            .from('Employers')
-            .select('*')
-            .in('EmployerID', employerIds);
-
-          if (employersError) throw employersError;
-
-          const employersMap = {};
-          employersData?.forEach(employer => {
-            employersMap[employer.EmployerID] = employer;
-          });
-          setEmployers(employersMap);
-
-          setApplications(applicationsData || []);
-        } else {
-          setApplications([]);
-        }
-
-      } catch (error) {
-        console.error('Error fetching applications:', error);
-        setApplications([]);
-      } finally {
-        setLoading(false);
+        const employersMap = {};
+        (employersRes.data || []).forEach((e) => {
+          employersMap[e.EmployerID] = e;
+        });
+        setEmployers(employersMap);
       }
-    };
+    } catch (err) {
+      console.error('Error fetching applications:', err);
+      setError('Unable to load your applications. Please check your connection and retry.');
+      setApplications([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [user]);
 
-    fetchApplications();
-  }, [jobSeekerId]);
+  useEffect(() => {
+    loadApplications();
+  }, [loadApplications]);
 
-  const handleWithdraw = async (applicationId) => {
-    if (!applicationId) return;
+  const filteredApplications = useMemo(() => {
+    if (statusFilter === 'All') return applications;
+    return applications.filter((app) => app.Status === statusFilter);
+  }, [applications, statusFilter]);
+
+  const handleWithdraw = async () => {
+    if (!withdrawTarget || !jobSeekerId) return;
 
     setWithdrawing(true);
     try {
-      const { error } = await supabase
+      const { error: deleteErr } = await supabase
         .from('Applications')
         .delete()
-        .eq('ApplicationID', applicationId)
+        .eq('ApplicationID', withdrawTarget.ApplicationID)
         .eq('Job_Seeker_id', jobSeekerId);
 
-      if (error) throw error;
+      if (deleteErr) throw deleteErr;
 
-      // Remove application from local state
-      setApplications(prev => prev.filter(app => app.ApplicationID !== applicationId));
-      
-      alert('Application withdrawn successfully!');
-      setWithdrawApplication(null);
-    } catch (error) {
-      console.error('Error withdrawing application:', error);
-      alert('Error withdrawing application: ' + error.message);
+      setApplications((prev) =>
+        prev.filter((app) => app.ApplicationID !== withdrawTarget.ApplicationID)
+      );
+      toast.success('Your application has been withdrawn.');
+      setWithdrawTarget(null);
+    } catch (err) {
+      console.error('Error withdrawing application:', err);
+      toast.error(err.message || 'Unable to withdraw application. Please try again.');
     } finally {
       setWithdrawing(false);
     }
   };
 
-  const getStatusColor = (status) => {
-    switch (status) {
-      case 'Applied':
-        return 'bg-blue-100 text-blue-800 border-blue-200';
-      case 'Short Listed':
-        return 'bg-purple-100 text-purple-800 border-purple-200';
-      case 'Selected for Interview':
-        return 'bg-green-100 text-green-800 border-green-200';
-      case 'Rejected':
-        return 'bg-red-100 text-red-800 border-red-200';
-      default:
-        return 'bg-gray-100 text-gray-800 border-gray-200';
-    }
-  };
-
-  const getStatusIcon = (status) => {
-    switch (status) {
-      case 'Applied':
-        return <Clock size={16} />;
-      case 'Short Listed':
-        return <CheckCircle size={16} />;
-      case 'Selected for Interview':
-        return <CheckCircle size={16} />;
-      case 'Rejected':
-        return <X size={16} />;
-      default:
-        return <Clock size={16} />;
-    }
-  };
-
-  const formatDate = (dateString) => {
-    return new Date(dateString).toLocaleDateString('en-US', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric'
-    });
-  };
-
   if (loading) {
-    return (
-      <div className="min-h-screen bg-gray-50 p-6">
-        <div className="max-w-7xl mx-auto">
-          <h1 className="text-3xl font-bold text-gray-900 mb-8">My Job Applications</h1>
-          <div className="text-center py-16">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-green-600 mx-auto mb-4"></div>
-            <p className="text-gray-600">Loading your applications...</p>
-          </div>
-        </div>
-      </div>
-    );
+    return <LoadingSpinner fullScreen message="Loading your applications..." />;
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 p-6">
-      <div className="max-w-7xl mx-auto">
-        {/* Header Section */}
-        <div className="mb-8">
-          <h1 className="text-3xl font-bold text-gray-900 mb-2">My Job Applications</h1>
-          <p className="text-gray-600 text-base">
-            Track and manage all your job applications in one place.
-          </p>
+    <div className="min-h-[calc(100vh-4rem)] bg-gray-50 py-6 sm:py-8">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-bold text-gray-900">My Job Applications</h1>
+            <p className="text-sm sm:text-base text-gray-600 mt-1">
+              Track progress and manage all of your submitted job applications.
+            </p>
+          </div>
+          <Link
+            to="/jobs"
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#87ED82] text-gray-900 border border-gray-900 rounded-lg text-sm font-semibold hover:bg-gray-900 hover:text-white transition-colors"
+          >
+            <Briefcase size={16} />
+            Browse More Jobs
+          </Link>
         </div>
 
-        {/* Applications List */}
-        {applications.length === 0 ? (
-          <div className="bg-white rounded-xl p-8 border-2 border-gray-200 text-center">
-            <Briefcase size={48} className="mx-auto mb-4 text-gray-300" />
-            <p className="text-gray-600 text-lg mb-2">No applications found</p>
-            <p className="text-gray-500">You haven't applied to any jobs yet.</p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {applications.map((application) => {
-              const job = jobs[application.Job_id];
-              const employer = employers[application.Employer_id];
-
-              if (!job || !employer) return null;
-
+        {/* Status Filter Pills */}
+        {applications.length > 0 && (
+          <div className="flex flex-wrap gap-2 mb-6">
+            {STATUS_FILTERS.map((status) => {
+              const count =
+                status === 'All'
+                  ? applications.length
+                  : applications.filter((a) => a.Status === status).length;
+              const active = statusFilter === status;
               return (
-                <div
-                  key={application.ApplicationID}
-                  className="bg-white rounded-xl border-2 border-gray-200 p-6 hover:shadow-lg transition-shadow"
+                <button
+                  key={status}
+                  type="button"
+                  onClick={() => setStatusFilter(status)}
+                  className={`px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-medium border transition-colors ${
+                    active
+                      ? 'bg-gray-900 text-white border-gray-900'
+                      : 'bg-white text-gray-700 border-gray-200 hover:border-gray-400'
+                  }`}
                 >
-                  {/* Job Title and Company */}
-                  <div className="mb-4">
-                    <h3 className="text-lg font-bold text-gray-900 mb-2 line-clamp-2">
-                      {job.Title}
-                    </h3>
-                    <div className="flex items-center gap-2 text-gray-600 mb-3">
-                      <Building size={16} />
-                      <span className="text-sm">{employer.CompanyName}</span>
-                    </div>
-                  </div>
-
-                  {/* Job Details */}
-                  <div className="space-y-2 mb-4">
-                    {job.SalaryRange && (
-                      <div className="flex items-center gap-2 text-sm text-gray-600">
-                        <DollarSign size={14} />
-                        <span>{job.SalaryRange}</span>
-                      </div>
-                    )}
-                    {job.JobType && (
-                      <div className="flex items-center gap-2 text-sm text-gray-600">
-                        <Briefcase size={14} />
-                        <span>{job.JobType}</span>
-                      </div>
-                    )}
-                    {employer.Location && (
-                      <div className="flex items-center gap-2 text-sm text-gray-600">
-                        <MapPin size={14} />
-                        <span>{employer.Location}</span>
-                      </div>
-                    )}
-                    {application.Applied_date && (
-                      <div className="flex items-center gap-2 text-sm text-gray-600">
-                        <Calendar size={14} />
-                        <span>Applied: {formatDate(application.Applied_date)}</span>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Status and Actions */}
-                  <div className="flex items-center justify-between pt-4 border-t border-gray-200">
-                    <div className={`flex items-center gap-2 px-3 py-1 rounded-full text-sm font-medium border ${getStatusColor(application.Status)}`}>
-                      {getStatusIcon(application.Status)}
-                      {application.Status}
-                    </div>
-                    
-                    <button
-                      onClick={() => setWithdrawApplication(application)}
-                      className="px-4 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600 transition-colors text-sm font-medium"
-                      disabled={application.Status === 'Selected for Interview'}
-                    >
-                      Withdraw
-                    </button>
-                  </div>
-
-                  {/* Warning for Selected applications */}
-                  {application.Status === 'Selected for Interview' && (
-                    <div className="mt-3 p-2 bg-yellow-50 border border-yellow-200 rounded-lg">
-                      <p className="text-xs text-yellow-800 text-center">
-                        Cannot withdraw from selected applications
-                      </p>
-                    </div>
-                  )}
-                </div>
+                  {status} ({count})
+                </button>
               );
             })}
           </div>
         )}
 
-        {/* Withdraw Confirmation Modal */}
-        {withdrawApplication && (
-          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
-            <div className="bg-white rounded-xl p-6 max-w-md w-full border-2 border-gray-200">
-              <div className="flex items-center gap-3 mb-4">
-                <AlertCircle size={24} className="text-red-500" />
-                <h3 className="text-lg font-bold text-gray-900">Withdraw Application</h3>
-              </div>
-              
-              <p className="text-gray-600 mb-6">
-                Are you sure you want to withdraw your application for{' '}
-                <strong>{jobs[withdrawApplication.Job_id]?.Title}</strong> at{' '}
-                <strong>{employers[withdrawApplication.Employer_id]?.CompanyName}</strong>?
-                This action cannot be undone.
-              </p>
+        {error ? (
+          <div className="bg-white rounded-xl border border-red-200 p-8 text-center">
+            <AlertCircle size={36} className="text-red-500 mx-auto mb-3" />
+            <p className="text-gray-700 text-sm mb-4">{error}</p>
+            <button
+              type="button"
+              onClick={loadApplications}
+              className="inline-flex items-center gap-2 px-4 py-2 bg-gray-900 text-white rounded-lg text-sm font-medium"
+            >
+              <RefreshCw size={15} />
+              Retry
+            </button>
+          </div>
+        ) : filteredApplications.length === 0 ? (
+          <div className="bg-white rounded-xl p-8 sm:p-12 border border-gray-200 text-center">
+            <Briefcase size={42} className="mx-auto mb-3 text-gray-300" />
+            <h2 className="text-lg font-semibold text-gray-900 mb-1">
+              {applications.length === 0 ? 'No applications yet' : `No ${statusFilter} applications`}
+            </h2>
+            <p className="text-sm text-gray-600 mb-6 max-w-md mx-auto">
+              {applications.length === 0
+                ? 'Explore active openings and apply to roles matching your skills.'
+                : 'Try selecting a different status filter above.'}
+            </p>
+            {applications.length === 0 ? (
+              <Link
+                to="/jobs"
+                className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#87ED82] text-gray-900 border border-gray-900 rounded-lg font-semibold text-sm hover:bg-gray-900 hover:text-white transition-colors"
+              >
+                Explore Jobs
+              </Link>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setStatusFilter('All')}
+                className="px-4 py-2 bg-gray-900 text-white rounded-lg text-sm font-medium"
+              >
+                View All Applications
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {filteredApplications.map((application) => {
+              const job = jobs[application.Job_id];
+              const employer = employers[application.Employer_id];
+              const badge = getStatusBadge(application.Status);
+              const StatusIcon = badge.icon;
+              const isLocked = application.Status === 'Selected for Interview';
 
-              <div className="flex gap-3">
-                <button
-                  onClick={() => setWithdrawApplication(null)}
-                  className="flex-1 px-4 py-2 border-2 border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors font-medium"
-                  disabled={withdrawing}
+              return (
+                <article
+                  key={application.ApplicationID}
+                  className="bg-white rounded-xl border border-gray-200 p-5 flex flex-col justify-between hover:shadow-md transition-shadow"
                 >
-                  Cancel
-                </button>
-                <button
-                  onClick={() => handleWithdraw(withdrawApplication.ApplicationID)}
-                  className="flex-1 px-4 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600 transition-colors font-medium flex items-center justify-center gap-2"
-                  disabled={withdrawing}
-                >
-                  {withdrawing ? (
-                    <>
-                      <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
-                      Withdrawing...
-                    </>
-                  ) : (
-                    'Yes, Withdraw'
-                  )}
-                </button>
-              </div>
-            </div>
+                  <div>
+                    <div className="flex items-start justify-between gap-2 mb-3">
+                      <div className="min-w-0">
+                        <h3 className="text-base sm:text-lg font-bold text-gray-900 line-clamp-2">
+                          {job?.Title || 'Job Posting Removed'}
+                        </h3>
+                        <div className="flex items-center gap-1.5 text-gray-600 mt-1 text-sm">
+                          <Building size={14} className="shrink-0 text-gray-400" />
+                          <span className="truncate">{employer?.CompanyName || 'Company Unavailable'}</span>
+                        </div>
+                      </div>
+                      {job && (
+                        <Link
+                          to={`/jobs/${application.Job_id}`}
+                          title="View Job Details"
+                          aria-label={`View ${job.Title}`}
+                          className="p-1.5 text-gray-400 hover:text-gray-900 rounded-lg hover:bg-gray-100 shrink-0"
+                        >
+                          <ExternalLink size={16} />
+                        </Link>
+                      )}
+                    </div>
+
+                    <div className="space-y-1.5 text-xs sm:text-sm text-gray-600 mb-4">
+                      {job?.SalaryRange && (
+                        <div className="flex items-center gap-2">
+                          <DollarSign size={14} className="text-gray-400 shrink-0" />
+                          <span className="truncate">{job.SalaryRange}</span>
+                        </div>
+                      )}
+                      {job?.JobType && (
+                        <div className="flex items-center gap-2">
+                          <Briefcase size={14} className="text-gray-400 shrink-0" />
+                          <span>{job.JobType}</span>
+                        </div>
+                      )}
+                      {employer?.Location && (
+                        <div className="flex items-center gap-2">
+                          <MapPin size={14} className="text-gray-400 shrink-0" />
+                          <span className="truncate">{employer.Location}</span>
+                        </div>
+                      )}
+                      {application.Applied_date && (
+                        <div className="flex items-center gap-2">
+                          <Calendar size={14} className="text-gray-400 shrink-0" />
+                          <span>Applied: {formatDate(application.Applied_date)}</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-4 border-t border-gray-100">
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border ${badge.classes}`}
+                      >
+                        <StatusIcon size={13} />
+                        {application.Status}
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() => setWithdrawTarget(application)}
+                        disabled={isLocked}
+                        className="px-3.5 py-1.5 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors text-xs font-medium disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        Withdraw
+                      </button>
+                    </div>
+
+                    {isLocked && (
+                      <p className="mt-2.5 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5 text-center">
+                        Cannot withdraw after being selected for an interview.
+                      </p>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(withdrawTarget)}
+        title="Withdraw Application"
+        message={
+          withdrawTarget ? (
+            <>
+              Are you sure you want to withdraw your application for{' '}
+              <strong className="text-gray-900">
+                {jobs[withdrawTarget.Job_id]?.Title || 'this position'}
+              </strong>{' '}
+              at{' '}
+              <strong className="text-gray-900">
+                {employers[withdrawTarget.Employer_id]?.CompanyName || 'this company'}
+              </strong>
+              ? This action cannot be undone.
+            </>
+          ) : (
+            ''
+          )
+        }
+        confirmLabel={withdrawing ? 'Withdrawing...' : 'Yes, Withdraw'}
+        loading={withdrawing}
+        onConfirm={handleWithdraw}
+        onCancel={() => setWithdrawTarget(null)}
+      />
     </div>
   );
 }
 
-export default Applicants_Management;
+export default My_Applications;
