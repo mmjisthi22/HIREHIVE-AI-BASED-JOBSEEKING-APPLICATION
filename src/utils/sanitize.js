@@ -42,7 +42,9 @@ export const sanitizeHtml = (dirtyHtml) => {
   if (!dirtyHtml || typeof dirtyHtml !== 'string') return '';
 
   if (typeof window === 'undefined' || typeof DOMParser === 'undefined') {
-    return dirtyHtml.replace(/<[^>]*>/g, '');
+    return dirtyHtml
+      .replace(/<(script|style|iframe|object|embed|svg)[\s\S]*?<\/\1>/gi, '')
+      .replace(/<[^>]*>/g, '');
   }
 
   const parser = new DOMParser();
@@ -155,6 +157,30 @@ export const formatDate = (dateString, options = {}, fallback = 'Not specified')
     day: 'numeric',
     ...options,
   });
+};
+
+/**
+ * Formats a timestamp as a concise relative string (e.g., "Posted 10 mins ago", "Posted 2 days ago").
+ */
+export const formatRelativePostedTime = (dateString) => {
+  if (!dateString) return 'Posted recently';
+  const date = new Date(dateString);
+  if (Number.isNaN(date.getTime())) return 'Posted recently';
+
+  const diffMs = Date.now() - date.getTime();
+  if (diffMs < 0) return 'Posted today';
+
+  const minutes = Math.floor(diffMs / 60000);
+  if (minutes < 1) return 'Posted just now';
+  if (minutes < 60) return `Posted ${minutes} min${minutes === 1 ? '' : 's'} ago`;
+
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `Posted ${hours} hour${hours === 1 ? '' : 's'} ago`;
+
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `Posted ${days} day${days === 1 ? '' : 's'} ago`;
+
+  return `Posted ${formatDate(dateString)}`;
 };
 
 /**

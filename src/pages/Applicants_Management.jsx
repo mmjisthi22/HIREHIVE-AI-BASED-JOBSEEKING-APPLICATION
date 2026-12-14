@@ -19,7 +19,15 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/useAuth';
 import { useToast } from '../contexts/useToast';
-import { supabase, supabaseConfigError } from '../supabaseClient';
+import { isAppwriteConfigured, appwriteConfigError } from '../lib/appwrite';
+import {
+  getEmployerByUserId,
+  listEmployerJobs,
+  listApplicantsForJob,
+  updateApplicationStatus,
+  updateApplicationNotes,
+  subscribeToApplications,
+} from '../services/appwriteDb';
 import { predictCandidateFit } from '../services/aiEligibilityService';
 import {
   normalizeStringArray,
@@ -47,12 +55,18 @@ const getStatusBadgeClass = (status) => {
   switch (status) {
     case 'Applied':
       return 'bg-blue-100 text-blue-800';
+    case 'Under Review':
+      return 'bg-indigo-100 text-indigo-800';
     case 'Short Listed':
       return 'bg-purple-100 text-purple-800';
     case 'Selected for Interview':
-      return 'bg-green-100 text-green-800';
+      return 'bg-[#EDF7F2] text-[#2D8A68]';
+    case 'Offered':
+      return 'bg-emerald-100 text-emerald-900';
     case 'Rejected':
       return 'bg-red-100 text-red-800';
+    case 'Withdrawn':
+      return 'bg-gray-100 text-gray-700';
     default:
       return 'bg-gray-100 text-gray-800';
   }
@@ -72,7 +86,11 @@ function Applicants_Management() {
 
   const [skillsFilter, setSkillsFilter] = useState('');
   const [experienceFilter, setExperienceFilter] = useState('');
+  const [includeArchived, setIncludeArchived] = useState(false);
   const [selectedProfile, setSelectedProfile] = useState(null);
+  const [selectedApplication, setSelectedApplication] = useState(null);
+  const [notesDraft, setNotesDraft] = useState({ recruiterNotes: '', interviewDate: '', interviewNotes: '' });
+  const [savingNotes, setSavingNotes] = useState(false);
 
   const [initLoading, setInitLoading] = useState(true);
   const [appsLoading, setAppsLoading] = useState(false);
@@ -88,8 +106,8 @@ function Applicants_Management() {
   // Load employer & jobs
   const loadEmployerJobs = useCallback(async () => {
     if (!user) return;
-    if (!supabase) {
-      setFetchError(supabaseConfigError || 'Database connection is not configured.');
+    if (!isAppwriteConfigured) {
+      setFetchError(appwriteConfigError || 'Appwrite database is not configured.');
       setInitLoading(false);
       return;
     }
@@ -97,13 +115,7 @@ function Applicants_Management() {
     setInitLoading(true);
     setFetchError(null);
     try {
-      const { data: emp, error: empErr } = await supabase
-        .from('Employers')
-        .select('EmployerID')
-        .eq('User_id', user.id)
-        .maybeSingle();
-
-      if (empErr) throw empErr;
+      const emp = await getEmployerByUserId(user.id);
       if (!emp) {
         setEmployerId(null);
         setJobs([]);
@@ -111,15 +123,8 @@ function Applicants_Management() {
       }
 
       setEmployerId(emp.EmployerID);
-
-      const { data: jobsData, error: jobsErr } = await supabase
-        .from('Jobs')
-        .select('JobID, Title, Description, Requirements, ExperienceLevel, EducationReq, JobType, SalaryRange')
-        .eq('EmployerID', emp.EmployerID)
-        .order('PostedAt', { ascending: false });
-
-      if (jobsErr) throw jobsErr;
-      setJobs(jobsData || []);
+      const jobsData = await listEmployerJobs(emp.EmployerID);
+      setJobs(jobsData);
     } catch (err) {
       console.error('Error loading employer jobs:', err);
       setFetchError('Unable to load your job postings.');
@@ -139,7 +144,7 @@ function Applicants_Management() {
 
   // Load applications + job seeker details when selectedJobId changes
   useEffect(() => {
-    if (!selectedJobId || !employerId || !supabase) {
+    if (!selectedJobId || !employerId || !isAppwriteConfigured) {
       setApplications([]);
       setJobSeekers({});
       setEducations({});
@@ -152,63 +157,21 @@ function Applicants_Management() {
     const loadApplicationsForJob = async () => {
       setAppsLoading(true);
       try {
-        const { data: appsData, error: appsErr } = await supabase
-          .from('Applications')
-          .select('*')
-          .eq('Job_id', selectedJobId)
-          .eq('Employer_id', employerId)
-          .neq('Status', 'Rejected')
-          .order('Applied_date', { ascending: false });
+        const {
+          applications: list,
+          jobSeekersMap,
+          educationsMap,
+          experiencesMap,
+        } = await listApplicantsForJob(selectedJobId, employerId, {
+          includeRejected: includeArchived,
+        });
 
-        if (appsErr) throw appsErr;
         if (!active) return;
 
-        const list = appsData || [];
         setApplications(list);
-
-        if (list.length === 0) {
-          setJobSeekers({});
-          setEducations({});
-          setExperiences({});
-          return;
-        }
-
-        const seekerIds = [...new Set(list.map((a) => a.Job_Seeker_id).filter(Boolean))];
-
-        const [seekersRes, eduRes, expRes] = await Promise.all([
-          supabase.from('Job_Seekers').select('*').in('id', seekerIds),
-          supabase.from('Education').select('*').in('job_seeker_id', seekerIds),
-          supabase.from('Work_Experience').select('*').in('job_seeker_id', seekerIds),
-        ]);
-
-        if (!active) return;
-        if (seekersRes.error) throw seekersRes.error;
-        if (eduRes.error) throw eduRes.error;
-        if (expRes.error) throw expRes.error;
-
-        const seekersMap = {};
-        (seekersRes.data || []).forEach((s) => {
-          seekersMap[s.id] = {
-            ...s,
-            skills: normalizeStringArray(s.skills),
-            languages: normalizeStringArray(s.languages),
-          };
-        });
-        setJobSeekers(seekersMap);
-
-        const eduMap = {};
-        (eduRes.data || []).forEach((e) => {
-          if (!eduMap[e.job_seeker_id]) eduMap[e.job_seeker_id] = [];
-          eduMap[e.job_seeker_id].push(e);
-        });
-        setEducations(eduMap);
-
-        const expMap = {};
-        (expRes.data || []).forEach((e) => {
-          if (!expMap[e.job_seeker_id]) expMap[e.job_seeker_id] = [];
-          expMap[e.job_seeker_id].push(e);
-        });
-        setExperiences(expMap);
+        setJobSeekers(jobSeekersMap);
+        setEducations(educationsMap);
+        setExperiences(experiencesMap);
       } catch (err) {
         console.error('Error loading applicants:', err);
         if (active) toast.error('Unable to load applicants for this position.');
@@ -218,10 +181,14 @@ function Applicants_Management() {
     };
 
     loadApplicationsForJob();
+    const unsub = subscribeToApplications(() => {
+      loadApplicationsForJob();
+    });
     return () => {
       active = false;
+      unsub();
     };
-  }, [selectedJobId, employerId, toast]);
+  }, [selectedJobId, employerId, includeArchived, toast]);
 
   const filteredApplications = useMemo(() => {
     const skillQuery = skillsFilter.trim().toLowerCase();
@@ -251,38 +218,34 @@ function Applicants_Management() {
   }, [applications, jobSeekers, experiences, skillsFilter, experienceFilter]);
 
   const handleStatusUpdate = async (applicationId, jobSeekerId, newStatus, message, title) => {
-    if (!employerId || !supabase) return;
+    if (!employerId || !isAppwriteConfigured) return;
     setUpdatingAppId(applicationId);
 
+    const targetApp = applications.find((a) => a.ApplicationID === applicationId);
+    const seeker = jobSeekers[jobSeekerId];
+
     try {
-      const { error: appError } = await supabase
-        .from('Applications')
-        .update({ Status: newStatus })
-        .eq('ApplicationID', applicationId)
-        .eq('Employer_id', employerId);
-
-      if (appError) throw appError;
-
-      const { error: notifError } = await supabase.from('Notifications').insert({
-        Job_Seeker_id: jobSeekerId,
-        Job_id: selectedJobId,
-        Employer_id: employerId,
-        Message: message,
-        Viewed: false,
-        Date: new Date().toISOString(),
-        Title: title,
+      const updated = await updateApplicationStatus({
+        applicationId,
+        jobSeekerId,
+        jobSeekerUserId: seeker?.user_id || '',
+        jobId: selectedJobId,
+        employerId,
+        newStatus,
+        existingHistory: targetApp?.StatusHistory || [],
+        notificationTitle: title,
+        notificationMessage: message,
       });
 
-      if (notifError) {
-        console.error('Notification creation warning:', notifError);
-      }
-
-      if (newStatus === 'Rejected') {
+      if (newStatus === 'Rejected' && !includeArchived) {
         setApplications((prev) => prev.filter((a) => a.ApplicationID !== applicationId));
       } else {
         setApplications((prev) =>
-          prev.map((a) => (a.ApplicationID === applicationId ? { ...a, Status: newStatus } : a))
+          prev.map((a) => (a.ApplicationID === applicationId ? updated : a))
         );
+      }
+      if (selectedApplication?.ApplicationID === applicationId) {
+        setSelectedApplication(updated);
       }
 
       toast.success(`Application updated to "${newStatus}".`);
@@ -291,6 +254,25 @@ function Applicants_Management() {
       toast.error(err.message || 'Unable to update application status.');
     } finally {
       setUpdatingAppId(null);
+    }
+  };
+
+  const handleSaveRecruiterNotes = async (e) => {
+    e.preventDefault();
+    if (!selectedApplication) return;
+    setSavingNotes(true);
+    try {
+      const updated = await updateApplicationNotes(selectedApplication.ApplicationID, notesDraft);
+      setSelectedApplication(updated);
+      setApplications((prev) =>
+        prev.map((a) => (a.ApplicationID === updated.ApplicationID ? updated : a))
+      );
+      toast.success('Recruiter notes & interview details saved.');
+    } catch (err) {
+      console.error('Save notes error:', err);
+      toast.error(err.message || 'Unable to save notes.');
+    } finally {
+      setSavingNotes(false);
     }
   };
 
@@ -340,7 +322,7 @@ function Applicants_Management() {
     const fitResult = fitKey ? fitPredictions[fitKey] : null;
 
     return (
-      <div className="min-h-[calc(100vh-4rem)] w-full bg-gray-50 py-6 sm:py-8">
+      <div className="min-h-[calc(100vh-4rem)] w-full bg-[#F8F9FA] py-6 sm:py-8">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="mb-5">
             <button
@@ -378,7 +360,7 @@ function Applicants_Management() {
             <div className="lg:col-span-2 space-y-6">
               <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
                 <div className="flex flex-col sm:flex-row items-start gap-4">
-                  <div className="w-16 h-16 border-2 border-[#87ED82] rounded-full overflow-hidden bg-gray-100 flex items-center justify-center shrink-0">
+                  <div className="w-16 h-16 border-2 border-[#2D8A68] rounded-full overflow-hidden bg-gray-100 flex items-center justify-center shrink-0">
                     {selectedProfile.profile_photo ? (
                       <img
                         src={selectedProfile.profile_photo}
@@ -415,14 +397,14 @@ function Applicants_Management() {
               {profileSkills.length > 0 && (
                 <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
                   <h2 className="text-lg font-bold text-gray-900 pb-3 mb-4 border-b border-gray-100 flex items-center gap-2">
-                    <Award size={19} className="text-green-700" />
+                    <Award size={19} className="text-[#2D8A68]" />
                     Skills &amp; Expertise
                   </h2>
                   <div className="flex flex-wrap gap-2">
                     {profileSkills.map((skill, idx) => (
                       <span
                         key={`${skill}-${idx}`}
-                        className="bg-green-50 text-green-900 border border-green-200 px-3 py-1.5 rounded-lg text-sm font-medium"
+                        className="bg-[#EDF7F2] text-[#2D8A68] border border-[#BCE0D0] px-3 py-1.5 rounded-lg text-sm font-medium"
                       >
                         {skill}
                       </span>
@@ -434,12 +416,12 @@ function Applicants_Management() {
               {profileExperiences.length > 0 && (
                 <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
                   <h2 className="text-lg font-bold text-gray-900 pb-3 mb-4 border-b border-gray-100 flex items-center gap-2">
-                    <Briefcase size={19} className="text-green-700" />
+                    <Briefcase size={19} className="text-[#2D8A68]" />
                     Work Experience
                   </h2>
                   <div className="space-y-5">
                     {profileExperiences.map((exp) => (
-                      <div key={exp.id} className="border-l-4 border-[#87ED82] pl-4">
+                      <div key={exp.id} className="border-l-4 border-[#2D8A68] pl-4">
                         <h3 className="text-base font-semibold text-gray-900">{exp.role}</h3>
                         <p className="text-sm text-gray-600 font-medium">{exp.company}</p>
                         <p className="text-xs text-gray-500 mt-1 mb-2 flex items-center gap-1.5">
@@ -459,12 +441,12 @@ function Applicants_Management() {
               {profileEducations.length > 0 && (
                 <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
                   <h2 className="text-lg font-bold text-gray-900 pb-3 mb-4 border-b border-gray-100 flex items-center gap-2">
-                    <GraduationCap size={19} className="text-green-700" />
+                    <GraduationCap size={19} className="text-[#2D8A68]" />
                     Education &amp; Qualifications
                   </h2>
                   <div className="space-y-5">
                     {profileEducations.map((edu) => (
-                      <div key={edu.id} className="border-l-4 border-[#87ED82] pl-4">
+                      <div key={edu.id} className="border-l-4 border-[#2D8A68] pl-4">
                         <h3 className="text-base font-semibold text-gray-900">{edu.title}</h3>
                         <p className="text-sm text-gray-600 font-medium">{edu.university}</p>
                         <p className="text-xs text-gray-500 mt-1 mb-2 flex items-center gap-1.5">
@@ -487,14 +469,14 @@ function Applicants_Management() {
               {selectedJobObj && (
                 <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
                   <h2 className="text-base font-bold text-gray-900 pb-3 mb-3 border-b border-gray-100 flex items-center gap-2">
-                    <Sparkles size={17} className="text-green-700" />
+                    <Sparkles size={17} className="text-[#2D8A68]" />
                     AI Candidate Fit
                   </h2>
                   {fitResult ? (
                     <div className="space-y-3">
                       <div className="flex items-center justify-between">
                         <span className="text-sm font-medium text-gray-600">Predicted Fit</span>
-                        <span className="text-2xl font-bold text-green-700">
+                        <span className="text-2xl font-bold text-[#2D8A68]">
                           {fitResult.percentage}%
                         </span>
                       </div>
@@ -517,6 +499,25 @@ function Applicants_Management() {
                           ))}
                         </div>
                       )}
+                      {fitResult.scoreBreakdown && (
+                        <div className="pt-2 border-t border-gray-100 space-y-1 text-xs text-gray-600">
+                          <div className="flex justify-between">
+                            <span>Skills Coverage</span>
+                            <strong>{fitResult.scoreBreakdown.skills?.score}/{fitResult.scoreBreakdown.skills?.max}</strong>
+                          </div>
+                          <div className="flex justify-between">
+                            <span>Experience Match</span>
+                            <strong>{fitResult.scoreBreakdown.experience?.score}/{fitResult.scoreBreakdown.experience?.max}</strong>
+                          </div>
+                          <div className="flex justify-between">
+                            <span>Education &amp; Profile</span>
+                            <strong>{fitResult.scoreBreakdown.educationAndProfile?.score}/{fitResult.scoreBreakdown.educationAndProfile?.max}</strong>
+                          </div>
+                        </div>
+                      )}
+                      <p className="text-[11px] text-gray-500 italic">
+                        AI insights assist human evaluation and evaluate only job-related qualifications.
+                      </p>
                     </div>
                   ) : (
                     <button
@@ -541,9 +542,69 @@ function Applicants_Management() {
                 </section>
               )}
 
+              {/* Private Recruiter Notes & Interview Stage (Employer Only) */}
+              {selectedApplication && (
+                <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
+                  <h2 className="text-base font-bold text-gray-900 pb-3 mb-3 border-b border-gray-100">
+                    Interview Stage &amp; Private Notes
+                  </h2>
+                  <form onSubmit={handleSaveRecruiterNotes} className="space-y-3">
+                    <div>
+                      <label className="block text-xs font-medium text-gray-600 mb-1">
+                        Interview Date / Time (Visible to Candidate)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g., Dec 20, 2026 at 10:00 AM (Zoom)"
+                        value={notesDraft.interviewDate}
+                        onChange={(e) =>
+                          setNotesDraft((prev) => ({ ...prev, interviewDate: e.target.value }))
+                        }
+                        className="w-full h-9 px-3 border border-gray-300 rounded-lg text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-gray-600 mb-1">
+                        Interview Instructions (Visible to Candidate)
+                      </label>
+                      <textarea
+                        rows={2}
+                        placeholder="Meeting link, panel members, or preparation note..."
+                        value={notesDraft.interviewNotes}
+                        onChange={(e) =>
+                          setNotesDraft((prev) => ({ ...prev, interviewNotes: e.target.value }))
+                        }
+                        className="w-full p-2.5 border border-gray-300 rounded-lg text-xs resize-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-gray-600 mb-1">
+                        Private Recruiter Notes (Internal Only)
+                      </label>
+                      <textarea
+                        rows={3}
+                        placeholder="Private evaluation observations..."
+                        value={notesDraft.recruiterNotes}
+                        onChange={(e) =>
+                          setNotesDraft((prev) => ({ ...prev, recruiterNotes: e.target.value }))
+                        }
+                        className="w-full p-2.5 border border-gray-300 rounded-lg text-xs resize-none"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={savingNotes}
+                      className="w-full py-2 bg-[#2D8A68] text-white rounded-lg text-xs font-semibold hover:bg-[#237154] disabled:opacity-60"
+                    >
+                      {savingNotes ? 'Saving...' : 'Save Notes & Schedule'}
+                    </button>
+                  </form>
+                </section>
+              )}
+
               <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
                 <h2 className="text-base font-bold text-gray-900 pb-3 mb-4 border-b border-gray-100 flex items-center gap-2">
-                  <Briefcase size={17} className="text-green-700" />
+                  <Briefcase size={17} className="text-[#2D8A68]" />
                   Experience Summary
                 </h2>
                 <div className="space-y-2.5 text-sm">
@@ -569,7 +630,7 @@ function Applicants_Management() {
               {profileLanguages.length > 0 && (
                 <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
                   <h2 className="text-base font-bold text-gray-900 pb-3 mb-3 border-b border-gray-100 flex items-center gap-2">
-                    <Languages size={17} className="text-green-700" />
+                    <Languages size={17} className="text-[#2D8A68]" />
                     Languages
                   </h2>
                   <div className="flex flex-wrap gap-2">
@@ -587,7 +648,7 @@ function Applicants_Management() {
 
               <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
                 <h2 className="text-base font-bold text-gray-900 pb-3 mb-3 border-b border-gray-100 flex items-center gap-2">
-                  <FileText size={17} className="text-green-700" />
+                  <FileText size={17} className="text-[#2D8A68]" />
                   Documents
                 </h2>
                 <div className="space-y-2.5">
@@ -596,10 +657,10 @@ function Applicants_Management() {
                       href={safeCv}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="flex items-center justify-between p-3 bg-gray-50 rounded-lg border border-gray-200 hover:border-green-400 transition-colors"
+                      className="flex items-center justify-between p-3 bg-gray-50 rounded-lg border border-gray-200 hover:border-[#2D8A68] transition-colors"
                     >
                       <span className="text-sm font-medium text-gray-900">Curriculum Vitae</span>
-                      <ExternalLink size={15} className="text-green-700" />
+                      <ExternalLink size={15} className="text-[#2D8A68]" />
                     </a>
                   )}
                   {safeCover && (
@@ -607,10 +668,10 @@ function Applicants_Management() {
                       href={safeCover}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="flex items-center justify-between p-3 bg-gray-50 rounded-lg border border-gray-200 hover:border-green-400 transition-colors"
+                      className="flex items-center justify-between p-3 bg-gray-50 rounded-lg border border-gray-200 hover:border-[#2D8A68] transition-colors"
                     >
                       <span className="text-sm font-medium text-gray-900">Cover Letter</span>
-                      <ExternalLink size={15} className="text-green-700" />
+                      <ExternalLink size={15} className="text-[#2D8A68]" />
                     </a>
                   )}
                   {!safeCv && !safeCover && (
@@ -626,15 +687,24 @@ function Applicants_Management() {
   }
 
   return (
-    <div className="min-h-[calc(100vh-4rem)] bg-gray-50 py-6 sm:py-8">
+    <div className="min-h-[calc(100vh-4rem)] bg-[#F8F9FA] py-6 sm:py-8">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-gray-900">Applicants Management</h1>
-          <p className="text-sm sm:text-base text-gray-600 mt-1">
-            Review applicants, run AI candidate fit predictions, shortlist talent, and send
-            interview invitations.
-          </p>
-        </div>
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-bold text-gray-900">Applicants Management</h1>
+            <p className="text-sm sm:text-base text-gray-600 mt-1">
+              Review applicants in real time, run explainable AI fit scoring, record private notes,
+              and manage every interview stage.
+            </p>
+            <label className="inline-flex items-center gap-2 mt-2.5 text-xs font-medium text-gray-600 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeArchived}
+                onChange={(e) => setIncludeArchived(e.target.checked)}
+                className="accent-[#2D8A68]"
+              />
+              Show Rejected &amp; Withdrawn applicants
+            </label>
+          </div>
 
         {fetchError ? (
           <div className="bg-white rounded-xl border border-red-200 p-8 text-center">
@@ -739,12 +809,12 @@ function Applicants_Management() {
                         return (
                           <article
                             key={application.ApplicationID}
-                            className="border border-gray-200 rounded-xl p-5 hover:border-green-400 transition-colors"
+                            className="border border-gray-200 rounded-xl p-5 hover:border-[#2D8A68] transition-colors"
                           >
                             <div className="flex flex-col lg:flex-row gap-5">
                               {/* Candidate Info */}
                               <div className="flex items-start gap-4 flex-1 min-w-0">
-                                <div className="w-14 h-14 rounded-full overflow-hidden border-2 border-[#87ED82] bg-gray-100 flex items-center justify-center shrink-0">
+                                <div className="w-14 h-14 rounded-full overflow-hidden border-2 border-[#2D8A68] bg-gray-100 flex items-center justify-center shrink-0">
                                   {jobSeeker.profile_photo ? (
                                     <img
                                       src={jobSeeker.profile_photo}
@@ -767,7 +837,7 @@ function Applicants_Management() {
                                       {application.Status}
                                     </span>
                                     {fit && (
-                                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#87ED82]/40 text-gray-900 border border-green-400">
+                                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#EDF7F2] text-[#2D8A68] border border-[#BCE0D0]">
                                         <Sparkles size={12} />
                                         {fit.percentage}% AI Fit
                                       </span>
@@ -790,7 +860,7 @@ function Applicants_Management() {
                                       {skills.slice(0, 6).map((skill, idx) => (
                                         <span
                                           key={`${skill}-${idx}`}
-                                          className="bg-green-50 text-green-800 border border-green-200 px-2 py-0.5 rounded text-xs font-medium"
+                                          className="bg-[#EDF7F2] text-[#2D8A68] border border-[#BCE0D0] px-2 py-0.5 rounded text-xs font-medium"
                                         >
                                           {skill}
                                         </span>
@@ -821,17 +891,25 @@ function Applicants_Management() {
                               <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-1 gap-2 lg:w-44 shrink-0">
                                 <button
                                   type="button"
-                                  onClick={() => setSelectedProfile(jobSeeker)}
-                                  className="inline-flex items-center justify-center gap-1.5 bg-[#87ED82] text-gray-900 px-3 py-2 rounded-lg border border-gray-900 hover:bg-gray-900 hover:text-white transition-colors text-xs sm:text-sm font-semibold"
+                                  onClick={() => {
+                                    setSelectedProfile(jobSeeker);
+                                    setSelectedApplication(application);
+                                    setNotesDraft({
+                                      recruiterNotes: application.RecruiterNotes || '',
+                                      interviewDate: application.InterviewDate || '',
+                                      interviewNotes: application.InterviewNotes || '',
+                                    });
+                                  }}
+                                  className="inline-flex items-center justify-center gap-1.5 bg-white text-[#2D8A68] px-3 py-2 rounded-lg border border-[#2D8A68]/60 hover:bg-[#EDF7F2] transition-colors text-xs sm:text-sm font-semibold"
                                 >
                                   <Eye size={15} />
-                                  View Profile
+                                  Review &amp; Notes
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => handlePredictFit(jobSeeker)}
                                   disabled={fitLoading[fitKey]}
-                                  className="inline-flex items-center justify-center gap-1.5 bg-gray-900 text-white px-3 py-2 rounded-lg hover:bg-green-700 transition-colors text-xs sm:text-sm font-medium disabled:opacity-60"
+                                  className="inline-flex items-center justify-center gap-1.5 bg-[#2D8A68] text-white px-3 py-2 rounded-lg hover:bg-[#237154] transition-colors text-xs sm:text-sm font-medium disabled:opacity-60"
                                 >
                                   {fitLoading[fitKey] ? (
                                     <Loader2 size={14} className="animate-spin" />
@@ -840,54 +918,37 @@ function Applicants_Management() {
                                   )}
                                   AI Fit Score
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleStatusUpdate(
-                                      application.ApplicationID,
-                                      jobSeeker.id,
-                                      'Short Listed',
-                                      'Congratulations! Your application has been shortlisted for further consideration.',
-                                      'Application Shortlisted'
-                                    )
-                                  }
-                                  disabled={isBusy || application.Status === 'Short Listed'}
-                                  className="inline-flex items-center justify-center bg-purple-600 text-white px-3 py-2 rounded-lg hover:bg-purple-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-xs sm:text-sm font-medium"
-                                >
-                                  Shortlist
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleStatusUpdate(
-                                      application.ApplicationID,
-                                      jobSeeker.id,
-                                      'Selected for Interview',
-                                      'Congratulations! You have been selected for an interview. We will contact you soon with details.',
-                                      'Interview Invitation'
-                                    )
-                                  }
-                                  disabled={
-                                    isBusy || application.Status === 'Selected for Interview'
-                                  }
-                                  className="inline-flex items-center justify-center bg-green-700 text-white px-3 py-2 rounded-lg hover:bg-green-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-xs sm:text-sm font-medium"
-                                >
-                                  Invite
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setRejectTarget({
-                                      applicationId: application.ApplicationID,
-                                      jobSeekerId: jobSeeker.id,
-                                      name: jobSeeker.full_name,
-                                    })
-                                  }
+                                <select
+                                  aria-label={`Change stage for ${jobSeeker.full_name}`}
+                                  value={application.Status}
                                   disabled={isBusy}
-                                  className="col-span-2 sm:col-span-4 lg:col-span-1 inline-flex items-center justify-center bg-red-600 text-white px-3 py-2 rounded-lg hover:bg-red-700 disabled:opacity-40 transition-colors text-xs sm:text-sm font-medium"
+                                  onChange={(e) => {
+                                    const next = e.target.value;
+                                    if (next === 'Rejected') {
+                                      setRejectTarget({
+                                        applicationId: application.ApplicationID,
+                                        jobSeekerId: jobSeeker.id,
+                                        name: jobSeeker.full_name,
+                                      });
+                                      return;
+                                    }
+                                    handleStatusUpdate(
+                                      application.ApplicationID,
+                                      jobSeeker.id,
+                                      next,
+                                      `Your application status has been updated to "${next}".`,
+                                      `Application ${next}`
+                                    );
+                                  }}
+                                  className="col-span-2 sm:col-span-2 lg:col-span-1 h-9 px-2.5 border border-gray-300 rounded-lg text-xs font-medium bg-white text-gray-800 focus:border-[#2D8A68] focus:outline-none"
                                 >
-                                  Reject
-                                </button>
+                                  <option value="Applied">Applied</option>
+                                  <option value="Under Review">Under Review</option>
+                                  <option value="Short Listed">Short Listed</option>
+                                  <option value="Selected for Interview">Selected for Interview</option>
+                                  <option value="Offered">Offered</option>
+                                  <option value="Rejected">Reject...</option>
+                                </select>
                               </div>
                             </div>
                           </article>

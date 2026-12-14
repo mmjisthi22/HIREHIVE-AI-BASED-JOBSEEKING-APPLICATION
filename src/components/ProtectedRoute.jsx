@@ -21,7 +21,11 @@ function ProtectedRoute({ children, allowedRoles = null, requireProfile = true }
 
   if (Array.isArray(allowedRoles) && allowedRoles.length > 0 && !allowedRoles.includes(user.role)) {
     const fallbackRoute =
-      user.role === 'employer' ? '/employer-profile' : '/jobseeker-profile';
+      user.role === 'admin'
+        ? '/admin'
+        : user.role === 'employer'
+          ? '/employer-profile'
+          : '/dashboard';
     return <Navigate to={fallbackRoute} replace />;
   }
 

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import {
   TrendingUp,
   Briefcase,
@@ -9,6 +10,8 @@ import {
   Building,
   AlertCircle,
   RefreshCw,
+  Clock,
+  Plus,
 } from 'lucide-react';
 import {
   Chart as ChartJS,
@@ -22,7 +25,14 @@ import {
 } from 'chart.js';
 import { Pie, Bar } from 'react-chartjs-2';
 import { useAuth } from '../contexts/useAuth';
-import { supabase, supabaseConfigError } from '../supabaseClient';
+import { isAppwriteConfigured, appwriteConfigError } from '../lib/appwrite';
+import {
+  getEmployerByUserId,
+  listEmployerJobs,
+  listApplicationsByEmployer,
+  subscribeToApplications,
+} from '../services/appwriteDb';
+import { formatDate } from '../utils/sanitize';
 import LoadingSpinner from '../components/LoadingSpinner';
 
 ChartJS.register(
@@ -38,7 +48,7 @@ ChartJS.register(
 const StatCard = ({ title, value, subtitle, icon, isPercentage = false }) => (
   <div className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200 hover:shadow-md transition-shadow">
     <div className="flex items-center justify-between mb-4">
-      <div className="p-2.5 bg-green-100 rounded-lg">{icon}</div>
+      <div className="p-2.5 bg-[#EDF7F2] rounded-lg">{icon}</div>
       {subtitle && (
         <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-gray-100 text-gray-700">
           {subtitle}
@@ -59,10 +69,13 @@ function Analytics() {
     totalJobs: 0,
     activeJobs: 0,
     totalApplications: 0,
+    pendingApplications: 0,
     shortlistedCandidates: 0,
     selectedCandidates: 0,
     interviewRate: 0,
   });
+  const [recentApplications, setRecentApplications] = useState([]);
+  const [jobsLookup, setJobsLookup] = useState({});
   const [applicationDistribution, setApplicationDistribution] = useState([]);
   const [applicationsByJob, setApplicationsByJob] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -70,8 +83,8 @@ function Analytics() {
 
   const loadAnalytics = useCallback(async () => {
     if (!user) return;
-    if (!supabase) {
-      setError(supabaseConfigError || 'Database connection is not configured.');
+    if (!isAppwriteConfigured) {
+      setError(appwriteConfigError || 'Appwrite database is not configured.');
       setLoading(false);
       return;
     }
@@ -80,13 +93,7 @@ function Analytics() {
     setError(null);
 
     try {
-      const { data: employer, error: empErr } = await supabase
-        .from('Employers')
-        .select('*')
-        .eq('User_id', user.id)
-        .maybeSingle();
-
-      if (empErr) throw empErr;
+      const employer = await getEmployerByUserId(user.id);
       if (!employer) {
         setEmployerData(null);
         return;
@@ -94,32 +101,22 @@ function Analytics() {
 
       setEmployerData(employer);
 
-      // Single parallel fetch (eliminates broken Created_At column and N+1 job loop)
-      const [jobsRes, appsRes] = await Promise.all([
-        supabase
-          .from('Jobs')
-          .select('JobID, Title, Status, PostedAt')
-          .eq('EmployerID', employer.EmployerID),
-        supabase
-          .from('Applications')
-          .select('ApplicationID, Job_id, Status, Applied_date')
-          .eq('Employer_id', employer.EmployerID),
+      const [allJobs, allApplications] = await Promise.all([
+        listEmployerJobs(employer.EmployerID),
+        listApplicationsByEmployer(employer.EmployerID),
       ]);
-
-      if (jobsRes.error) throw jobsRes.error;
-      if (appsRes.error) throw appsRes.error;
-
-      const allJobs = jobsRes.data || [];
-      const allApplications = appsRes.data || [];
 
       const totalJobs = allJobs.length;
       const activeJobs = allJobs.filter((j) => j.Status === 'Active').length;
       const totalApplications = allApplications.length;
+      const pendingApplications = allApplications.filter(
+        (a) => a.Status === 'Applied' || a.Status === 'Under Review'
+      ).length;
       const shortlistedCandidates = allApplications.filter(
         (a) => a.Status === 'Short Listed'
       ).length;
       const selectedCandidates = allApplications.filter(
-        (a) => a.Status === 'Selected for Interview'
+        (a) => a.Status === 'Selected for Interview' || a.Status === 'Offered'
       ).length;
       const interviewRate =
         totalApplications > 0 ? Math.round((selectedCandidates / totalApplications) * 100) : 0;
@@ -128,10 +125,13 @@ function Analytics() {
         totalJobs,
         activeJobs,
         totalApplications,
+        pendingApplications,
         shortlistedCandidates,
         selectedCandidates,
         interviewRate,
       });
+      setRecentApplications(allApplications.slice(0, 5));
+      setJobsLookup(Object.fromEntries(allJobs.map((j) => [j.JobID, j])));
 
       // Application status distribution
       const statusCounts = {
@@ -192,6 +192,14 @@ function Analytics() {
     loadAnalytics();
   }, [loadAnalytics]);
 
+  // Real-time refresh when new applications arrive or statuses change
+  useEffect(() => {
+    if (!user || !isAppwriteConfigured) return undefined;
+    return subscribeToApplications(() => {
+      loadAnalytics();
+    });
+  }, [user, loadAnalytics]);
+
   const pieChartData = useMemo(
     () => ({
       labels: applicationDistribution.map((item) => item.status),
@@ -199,12 +207,12 @@ function Analytics() {
         {
           data: applicationDistribution.map((item) => item.count),
           backgroundColor: [
-            'rgba(59, 130, 246, 0.85)', // Applied - blue
-            'rgba(168, 85, 247, 0.85)', // Short Listed - purple
-            'rgba(34, 197, 94, 0.85)', // Selected for Interview - green
-            'rgba(239, 68, 68, 0.8)', // Rejected - red
+            'rgba(43, 128, 227, 0.85)', // Applied - blue
+            'rgba(139, 92, 246, 0.85)', // Short Listed - purple
+            'rgba(45, 138, 104, 0.90)', // Selected for Interview - emerald
+            'rgba(225, 29, 72, 0.80)', // Rejected - rose red
           ],
-          borderColor: ['#2563eb', '#9333ea', '#16a34a', '#dc2626'],
+          borderColor: ['#2B80E3', '#7C3AED', '#2D8A68', '#E11D48'],
           borderWidth: 2,
           hoverOffset: 10,
         },
@@ -253,16 +261,16 @@ function Analytics() {
         {
           label: 'Total Applications',
           data: applicationsByJob.map((item) => item.applications),
-          backgroundColor: 'rgba(135, 237, 130, 0.85)',
-          borderColor: '#16a34a',
+          backgroundColor: 'rgba(45, 138, 104, 0.85)',
+          borderColor: '#2D8A68',
           borderWidth: 1.5,
           borderRadius: 6,
         },
         {
           label: 'Selected for Interview',
           data: applicationsByJob.map((item) => item.selected),
-          backgroundColor: 'rgba(26, 26, 26, 0.85)',
-          borderColor: '#111827',
+          backgroundColor: 'rgba(43, 128, 227, 0.85)',
+          borderColor: '#2B80E3',
           borderWidth: 1.5,
           borderRadius: 6,
         },
@@ -307,7 +315,7 @@ function Analytics() {
   }
 
   return (
-    <div className="min-h-[calc(100vh-4rem)] bg-gray-50 py-6 sm:py-8">
+    <div className="min-h-[calc(100vh-4rem)] bg-[#F8F9FA] py-6 sm:py-8">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -320,7 +328,7 @@ function Analytics() {
               />
             )}
             <div>
-              <h1 className="text-2xl sm:text-3xl font-bold text-gray-900">Analytics Dashboard</h1>
+              <h1 className="text-2xl sm:text-3xl font-bold text-gray-900">Employer Dashboard &amp; Analytics</h1>
               <div className="flex items-center gap-1.5 text-gray-600 mt-0.5 text-sm sm:text-base">
                 <Building size={16} className="text-gray-400" />
                 <span className="font-medium">{employerData?.CompanyName || 'Your Company'}</span>
@@ -328,14 +336,23 @@ function Analytics() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={loadAnalytics}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-white border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:border-gray-900 hover:text-gray-900 transition-colors self-start sm:self-auto"
-          >
-            <RefreshCw size={15} />
-            Refresh Data
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+            <Link
+              to="/job-management"
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#2D8A68] text-white rounded-lg text-sm font-semibold hover:bg-[#237154] transition-colors"
+            >
+              <Plus size={15} />
+              Post Job
+            </Link>
+            <button
+              type="button"
+              onClick={loadAnalytics}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-white border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:border-gray-900 hover:text-gray-900 transition-colors"
+            >
+              <RefreshCw size={15} />
+              Refresh
+            </button>
+          </div>
         </div>
 
         {error ? (
@@ -353,39 +370,82 @@ function Analytics() {
         ) : (
           <>
             {/* KPI Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
               <StatCard
                 title="Total Job Posts"
                 value={stats.totalJobs}
                 subtitle={`${stats.activeJobs} active`}
-                icon={<Briefcase size={22} className="text-green-700" />}
+                icon={<Briefcase size={22} className="text-[#2D8A68]" />}
               />
               <StatCard
                 title="Total Applications"
                 value={stats.totalApplications}
                 subtitle={`${stats.shortlistedCandidates} shortlisted`}
-                icon={<Users size={22} className="text-green-700" />}
+                icon={<Users size={22} className="text-[#2D8A68]" />}
               />
               <StatCard
-                title="Selected for Interview"
+                title="Pending Review"
+                value={stats.pendingApplications}
+                subtitle="Needs action"
+                icon={<Clock size={22} className="text-[#2B80E3]" />}
+              />
+              <StatCard
+                title="Interview / Offer"
                 value={stats.selectedCandidates}
-                subtitle="Interview stage"
-                icon={<UserCheck size={22} className="text-green-700" />}
+                subtitle="Pipeline"
+                icon={<UserCheck size={22} className="text-[#2D8A68]" />}
               />
               <StatCard
-                title="Interview Conversion Rate"
+                title="Conversion Rate"
                 value={stats.interviewRate}
-                subtitle="Selected / Total"
-                icon={<TrendingUp size={22} className="text-green-700" />}
+                subtitle="Advancing %"
+                icon={<TrendingUp size={22} className="text-[#2D8A68]" />}
                 isPercentage
               />
             </div>
+
+            {/* Recent Applicants Feed */}
+            {recentApplications.length > 0 && (
+              <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
+                <div className="flex items-center justify-between gap-2 mb-4">
+                  <h2 className="text-base sm:text-lg font-bold text-gray-900">
+                    Recent Applicants Pipeline
+                  </h2>
+                  <Link
+                    to="/applicants-management"
+                    className="text-xs font-semibold text-[#2D8A68] hover:underline"
+                  >
+                    Review All Applicants →
+                  </Link>
+                </div>
+                <div className="divide-y divide-gray-100">
+                  {recentApplications.map((app) => (
+                    <div
+                      key={app.ApplicationID}
+                      className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm"
+                    >
+                      <div>
+                        <span className="font-semibold text-gray-900">
+                          {jobsLookup[app.Job_id]?.Title || 'Job Opening'}
+                        </span>
+                        <span className="text-xs text-gray-500 ml-2">
+                          Applied {formatDate(app.Applied_date)}
+                        </span>
+                      </div>
+                      <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#EDF7F2] text-[#2D8A68] self-start sm:self-auto">
+                        {app.Status}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
 
             {/* Charts Grid */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200 min-w-0">
                 <h2 className="text-base sm:text-lg font-bold text-gray-900 pb-3 mb-5 border-b border-gray-100 flex items-center gap-2">
-                  <PieChart size={19} className="text-green-700" />
+                  <PieChart size={19} className="text-[#2D8A68]" />
                   Application Status Distribution
                 </h2>
                 <div className="relative w-full h-72 sm:h-80">
@@ -402,7 +462,7 @@ function Analytics() {
 
               <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200 min-w-0">
                 <h2 className="text-base sm:text-lg font-bold text-gray-900 pb-3 mb-5 border-b border-gray-100 flex items-center gap-2">
-                  <BarChart3 size={19} className="text-green-700" />
+                  <BarChart3 size={19} className="text-[#2D8A68]" />
                   Applications by Job Opening
                 </h2>
                 <div className="relative w-full h-72 sm:h-80">
@@ -419,7 +479,7 @@ function Analytics() {
             </div>
 
             {/* Insights Summary */}
-            <section className="bg-green-50 rounded-xl p-5 sm:p-6 border border-green-200">
+            <section className="bg-[#EDF7F2] rounded-xl p-5 sm:p-6 border border-[#BCE0D0]">
               <h2 className="text-base font-bold text-gray-900 mb-1.5">Recruitment Summary</h2>
               <p className="text-gray-700 text-sm leading-relaxed">
                 {stats.totalApplications > 0

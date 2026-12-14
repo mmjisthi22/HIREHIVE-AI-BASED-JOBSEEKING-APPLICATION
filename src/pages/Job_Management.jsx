@@ -24,12 +24,30 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/useAuth';
 import { useToast } from '../contexts/useToast';
-import { supabase, supabaseConfigError } from '../supabaseClient';
+import { isAppwriteConfigured, appwriteConfigError } from '../lib/appwrite';
+import {
+  getEmployerByUserId,
+  listEmployerJobs,
+  listApplicationsByEmployer,
+  createJobPosting,
+  updateJobPosting,
+  deleteJobPosting,
+} from '../services/appwriteDb';
 import { sanitizeHtml, formatCurrencyLKR, formatDate } from '../utils/sanitize';
 import ConfirmDialog from '../components/ConfirmDialog';
 import LoadingSpinner from '../components/LoadingSpinner';
 
 const JOB_TYPES = ['Full-Time', 'Part-Time', 'Intern', 'Contract'];
+const WORK_TYPES = ['On-site', 'Remote', 'Hybrid'];
+const JOB_CATEGORIES = [
+  'Engineering & Tech',
+  'Design & UX',
+  'AI & Data',
+  'Product & Management',
+  'Finance & FinTech',
+  'Marketing & Sales',
+  'Operations & HR',
+];
 const EXPERIENCE_LEVELS = [
   '1 Year',
   '2 Years',
@@ -47,10 +65,15 @@ const STATUS_OPTIONS = ['Active', 'Draft', 'Ended'];
 const INITIAL_FORM_STATE = {
   title: '',
   shortDescription: '',
+  responsibilities: '',
   requirements: '',
+  preferredSkills: '',
+  benefits: '',
+  category: 'Engineering & Tech',
   salaryMin: 50000,
   salaryMax: 150000,
   jobType: '',
+  workType: 'On-site',
   experienceLevel: '',
   education: '',
   deadline: '',
@@ -61,7 +84,7 @@ const INITIAL_FORM_STATE = {
 const getStatusBadgeClass = (status) => {
   switch (status) {
     case 'Active':
-      return 'bg-green-100 text-green-800';
+      return 'bg-[#EDF7F2] text-[#2D8A68]';
     case 'Draft':
       return 'bg-amber-100 text-amber-800';
     case 'Ended':
@@ -110,8 +133,8 @@ function Job_Management() {
 
   const loadEmployerJobs = useCallback(async () => {
     if (!user) return;
-    if (!supabase) {
-      setFetchError(supabaseConfigError || 'Database connection is not configured.');
+    if (!isAppwriteConfigured) {
+      setFetchError(appwriteConfigError || 'Appwrite database is not configured.');
       setInitialLoading(false);
       return;
     }
@@ -120,13 +143,7 @@ function Job_Management() {
     setFetchError(null);
 
     try {
-      const { data: emp, error: empErr } = await supabase
-        .from('Employers')
-        .select('EmployerID')
-        .eq('User_id', user.id)
-        .maybeSingle();
-
-      if (empErr) throw empErr;
+      const emp = await getEmployerByUserId(user.id);
       if (!emp) {
         setEmployerId(null);
         setJobs([]);
@@ -135,28 +152,18 @@ function Job_Management() {
 
       setEmployerId(emp.EmployerID);
 
-      const [jobsRes, appsRes] = await Promise.all([
-        supabase
-          .from('Jobs')
-          .select('*')
-          .eq('EmployerID', emp.EmployerID)
-          .order('PostedAt', { ascending: false }),
-        supabase
-          .from('Applications')
-          .select('Job_id')
-          .eq('Employer_id', emp.EmployerID),
+      const [jobsList, appsList] = await Promise.all([
+        listEmployerJobs(emp.EmployerID),
+        listApplicationsByEmployer(emp.EmployerID),
       ]);
 
-      if (jobsRes.error) throw jobsRes.error;
-      setJobs(jobsRes.data || []);
+      setJobs(jobsList);
 
-      if (!appsRes.error && appsRes.data) {
-        const countMap = {};
-        appsRes.data.forEach((app) => {
-          countMap[app.Job_id] = (countMap[app.Job_id] || 0) + 1;
-        });
-        setApplicationsCount(countMap);
-      }
+      const countMap = {};
+      appsList.forEach((app) => {
+        countMap[app.Job_id] = (countMap[app.Job_id] || 0) + 1;
+      });
+      setApplicationsCount(countMap);
     } catch (err) {
       console.error('Error loading employer jobs:', err);
       setFetchError('Unable to load your job postings right now.');
@@ -207,10 +214,15 @@ function Job_Management() {
     setFormData({
       title: job.Title || '',
       shortDescription: job.Description || '',
+      responsibilities: job.Responsibilities || '',
       requirements: job.Requirements || '',
+      preferredSkills: job.PreferredSkills || '',
+      benefits: job.Benefits || '',
+      category: job.Category || 'Engineering & Tech',
       salaryMin,
       salaryMax,
       jobType: job.JobType || '',
+      workType: job.WorkType || 'On-site',
       experienceLevel: job.ExperienceLevel || '',
       education: job.EducationReq || '',
       deadline: job.ApplicationDeadline ? job.ApplicationDeadline.split('T')[0] : '',
@@ -250,7 +262,7 @@ function Job_Management() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!employerId || !supabase) {
+    if (!employerId || !isAppwriteConfigured) {
       toast.error('Employer profile not found. Please complete your company profile first.');
       return;
     }
@@ -258,36 +270,30 @@ function Job_Management() {
     const sanitizedDetails = sanitizeHtml(editorRef.current?.innerHTML || formData.details || '');
 
     const payload = {
-      EmployerID: employerId,
-      Title: formData.title.trim(),
-      Description: formData.shortDescription.trim(),
-      Requirements: formData.requirements.trim(),
-      SalaryRange: `${formatCurrencyLKR(formData.salaryMin)} - ${formatCurrencyLKR(formData.salaryMax)}`,
-      JobType: formData.jobType,
-      ExperienceLevel: formData.experienceLevel,
-      EducationReq: formData.education.trim(),
-      ApplicationDeadline: formData.deadline,
-      Details: sanitizedDetails,
-      Status: formData.status,
+      title: formData.title.trim(),
+      description: formData.shortDescription.trim(),
+      responsibilities: formData.responsibilities.trim(),
+      requirements: formData.requirements.trim(),
+      preferredSkills: formData.preferredSkills.trim(),
+      benefits: formData.benefits.trim(),
+      category: formData.category || 'Engineering & Tech',
+      salaryRange: `${formatCurrencyLKR(formData.salaryMin)} - ${formatCurrencyLKR(formData.salaryMax)}`,
+      jobType: formData.jobType,
+      workType: formData.workType || 'On-site',
+      experienceLevel: formData.experienceLevel,
+      educationReq: formData.education.trim(),
+      applicationDeadline: formData.deadline,
+      details: sanitizedDetails,
+      status: formData.status,
     };
 
     setSaving(true);
     try {
       if (editingJob) {
-        const { error } = await supabase
-          .from('Jobs')
-          .update(payload)
-          .eq('JobID', editingJob.JobID)
-          .eq('EmployerID', employerId);
-
-        if (error) throw error;
+        await updateJobPosting(editingJob.JobID, payload);
         toast.success('Job posting updated successfully!');
       } else {
-        const { error } = await supabase
-          .from('Jobs')
-          .insert([{ ...payload, PostedAt: new Date().toISOString() }]);
-
-        if (error) throw error;
+        await createJobPosting(employerId, user.id, payload);
         toast.success('New job posted successfully!');
       }
 
@@ -303,17 +309,11 @@ function Job_Management() {
   };
 
   const handleToggleStatus = async (job) => {
-    if (!employerId || !supabase) return;
+    if (!employerId || !isAppwriteConfigured) return;
     const newStatus = job.Status === 'Active' ? 'Draft' : 'Active';
 
     try {
-      const { error } = await supabase
-        .from('Jobs')
-        .update({ Status: newStatus })
-        .eq('JobID', job.JobID)
-        .eq('EmployerID', employerId);
-
-      if (error) throw error;
+      await updateJobPosting(job.JobID, { status: newStatus });
 
       setJobs((prev) =>
         prev.map((j) => (j.JobID === job.JobID ? { ...j, Status: newStatus } : j))
@@ -326,16 +326,10 @@ function Job_Management() {
   };
 
   const handleConfirmDelete = async () => {
-    if (!deleteTarget || !employerId || !supabase) return;
+    if (!deleteTarget || !employerId || !isAppwriteConfigured) return;
     setDeleting(true);
     try {
-      const { error } = await supabase
-        .from('Jobs')
-        .delete()
-        .eq('JobID', deleteTarget.JobID)
-        .eq('EmployerID', employerId);
-
-      if (error) throw error;
+      await deleteJobPosting(deleteTarget.JobID);
 
       setJobs((prev) => prev.filter((j) => j.JobID !== deleteTarget.JobID));
       toast.success('Job posting deleted.');
@@ -353,7 +347,7 @@ function Job_Management() {
   }
 
   return (
-    <div className="min-h-[calc(100vh-4rem)] bg-gray-50 py-6 sm:py-8">
+    <div className="min-h-[calc(100vh-4rem)] bg-[#F8F9FA] py-6 sm:py-8">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
@@ -366,7 +360,7 @@ function Job_Management() {
           <button
             type="button"
             onClick={openCreateModal}
-            className="inline-flex items-center justify-center gap-2 bg-[#87ED82] text-gray-900 px-5 py-2.5 rounded-lg border border-gray-900 hover:bg-gray-900 hover:text-white transition-colors font-semibold text-sm shrink-0"
+            className="inline-flex items-center justify-center gap-2 bg-[#2D8A68] text-white px-5 py-2.5 rounded-lg hover:bg-[#237154] transition-colors font-semibold text-sm shrink-0"
           >
             <Plus size={18} />
             Post New Job
@@ -644,7 +638,7 @@ function Job_Management() {
                   <div className="space-y-4">
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                        <Briefcase size={15} className="inline mr-1.5 text-green-700" />
+                        <Briefcase size={15} className="inline mr-1.5 text-[#2D8A68]" />
                         Job Title *
                       </label>
                       <input
@@ -658,7 +652,7 @@ function Job_Management() {
                       />
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                       <div>
                         <label className="block text-sm font-medium text-gray-700 mb-1.5">
                           Job Type *
@@ -681,7 +675,26 @@ function Job_Management() {
 
                       <div>
                         <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                          <User size={15} className="inline mr-1.5 text-green-700" />
+                          Work Type *
+                        </label>
+                        <select
+                          name="workType"
+                          value={formData.workType}
+                          onChange={handleInputChange}
+                          required
+                          className="w-full h-10 px-3 border border-gray-300 rounded-lg text-sm bg-white focus:border-gray-900 focus:outline-none"
+                        >
+                          {WORK_TYPES.map((type) => (
+                            <option key={type} value={type}>
+                              {type}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                          <User size={15} className="inline mr-1.5 text-[#2D8A68]" />
                           Experience Level *
                         </label>
                         <select
@@ -701,25 +714,75 @@ function Job_Management() {
                       </div>
                     </div>
 
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                        <GraduationCap size={15} className="inline mr-1.5 text-green-700" />
-                        Education Requirements
-                      </label>
-                      <input
-                        type="text"
-                        name="education"
-                        value={formData.education}
-                        onChange={handleInputChange}
-                        className="w-full h-10 px-3 border border-gray-300 rounded-lg text-sm focus:border-gray-900 focus:outline-none"
-                        placeholder="e.g., Bachelor's Degree in Computer Science"
-                      />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                          Job Category *
+                        </label>
+                        <select
+                          name="category"
+                          value={formData.category}
+                          onChange={handleInputChange}
+                          required
+                          className="w-full h-10 px-3 border border-gray-300 rounded-lg text-sm bg-white focus:border-gray-900 focus:outline-none"
+                        >
+                          {JOB_CATEGORIES.map((cat) => (
+                            <option key={cat} value={cat}>
+                              {cat}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                          <GraduationCap size={15} className="inline mr-1.5 text-[#2D8A68]" />
+                          Education Requirements
+                        </label>
+                        <input
+                          type="text"
+                          name="education"
+                          value={formData.education}
+                          onChange={handleInputChange}
+                          className="w-full h-10 px-3 border border-gray-300 rounded-lg text-sm focus:border-gray-900 focus:outline-none"
+                          placeholder="e.g., BSc in Computer Science"
+                        />
+                      </div>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
                         <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                          <Calendar size={15} className="inline mr-1.5 text-green-700" />
+                          Preferred Skills (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          name="preferredSkills"
+                          value={formData.preferredSkills}
+                          onChange={handleInputChange}
+                          className="w-full h-10 px-3 border border-gray-300 rounded-lg text-sm focus:border-gray-900 focus:outline-none"
+                          placeholder="e.g., TypeScript, Docker, GraphQL"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                          Benefits (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          name="benefits"
+                          value={formData.benefits}
+                          onChange={handleInputChange}
+                          className="w-full h-10 px-3 border border-gray-300 rounded-lg text-sm focus:border-gray-900 focus:outline-none"
+                          placeholder="e.g., Health insurance, flexible hours"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1.5">
+                          <Calendar size={15} className="inline mr-1.5 text-[#2D8A68]" />
                           Application Deadline *
                         </label>
                         <input
@@ -756,7 +819,7 @@ function Job_Management() {
                     {/* Salary Range */}
                     <div className="p-4 rounded-xl bg-gray-50 border border-gray-200 space-y-3">
                       <label className="block text-sm font-semibold text-gray-900">
-                        <DollarSign size={15} className="inline mr-1 text-green-700" />
+                        <DollarSign size={15} className="inline mr-1 text-[#2D8A68]" />
                         Salary Range (LKR)
                       </label>
 
@@ -826,7 +889,7 @@ function Job_Management() {
 
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                        <BookOpen size={15} className="inline mr-1.5 text-green-700" />
+                        <BookOpen size={15} className="inline mr-1.5 text-[#2D8A68]" />
                         Requirements *
                       </label>
                       <textarea
@@ -842,7 +905,7 @@ function Job_Management() {
 
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                        <Type size={15} className="inline mr-1.5 text-green-700" />
+                        <Type size={15} className="inline mr-1.5 text-[#2D8A68]" />
                         Detailed Description
                       </label>
                       <div className="flex flex-wrap gap-1.5 mb-2 p-2 bg-gray-50 rounded-lg border border-gray-200">
@@ -918,7 +981,7 @@ function Job_Management() {
                 <button
                   type="submit"
                   disabled={saving}
-                  className="flex-1 h-11 bg-[#87ED82] text-gray-900 border border-gray-900 rounded-lg hover:bg-gray-900 hover:text-white transition-colors font-semibold text-sm disabled:opacity-50 flex items-center justify-center gap-2"
+                  className="flex-1 h-11 bg-[#2D8A68] text-white rounded-lg hover:bg-[#237154] transition-colors font-semibold text-sm disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   {saving && <Loader2 size={16} className="animate-spin" />}
                   {saving

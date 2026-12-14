@@ -12,11 +12,22 @@ import {
   Plus,
   Loader2,
   CheckCircle2,
+  Download,
+  Globe,
+  FolderGit2,
+  Award,
 } from 'lucide-react';
 import { useAuth } from '../contexts/useAuth';
 import { useToast } from '../contexts/useToast';
-import { supabase, supabaseConfigError } from '../supabaseClient';
-import { normalizeStringArray } from '../utils/sanitize';
+import { isAppwriteConfigured, appwriteConfigError } from '../lib/appwrite';
+import {
+  getJobSeekerFullProfile,
+  saveJobSeekerProfile,
+  uploadProfileFileWithMeta,
+  deleteProfileFile,
+  getFileDownloadUrl,
+} from '../services/appwriteDb';
+import { normalizeStringArray, safeExternalUrl } from '../utils/sanitize';
 import LoadingSpinner from '../components/LoadingSpinner';
 
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
@@ -40,19 +51,34 @@ function Custom_Profile() {
     email: '',
     phone: '',
     skills: [],
+    softSkills: [],
+    certifications: [],
+    projects: [],
+    portfolioUrl: '',
+    githubUrl: '',
+    linkedinUrl: '',
+    preferredRole: '',
+    preferredLocation: '',
     workExperience: [],
     education: [],
     languages: [],
   });
 
-  // Track existing stored URLs separately from newly chosen File objects
+  // Track existing stored URLs & Appwrite file IDs separately from newly chosen File objects
   const [existingCvUrl, setExistingCvUrl] = useState(null);
   const [existingCoverUrl, setExistingCoverUrl] = useState(null);
+  const [existingCvFileId, setExistingCvFileId] = useState('');
+  const [existingCoverFileId, setExistingCoverFileId] = useState('');
   const [cvFile, setCvFile] = useState(null);
   const [coverLetterFile, setCoverLetterFile] = useState(null);
+  const [uploadProgress, setUploadProgress] = useState(null);
 
   const [newSkill, setNewSkill] = useState('');
+  const [newSoftSkill, setNewSoftSkill] = useState('');
+  const [newCertification, setNewCertification] = useState('');
   const [newLanguage, setNewLanguage] = useState('');
+  const [projectForm, setProjectForm] = useState({ title: '', url: '', description: '' });
+  const [showProjectForm, setShowProjectForm] = useState(false);
   const [profileImage, setProfileImage] = useState(null);
   const [backgroundImage, setBackgroundImage] = useState(null);
   const [profileImageFile, setProfileImageFile] = useState(null);
@@ -97,30 +123,19 @@ function Custom_Profile() {
 
   const loadExistingProfile = useCallback(async () => {
     if (!user) return;
-    if (!supabase) {
-      toast.error(supabaseConfigError || 'Database connection is not configured.');
+    if (!isAppwriteConfigured) {
+      toast.error(appwriteConfigError || 'Appwrite database is not configured.');
       setInitializing(false);
       return;
     }
 
     setInitializing(true);
     try {
-      const { data: profile, error } = await supabase
-        .from('Job_Seekers')
-        .select('*')
-        .eq('user_id', user.id)
-        .maybeSingle();
-
-      if (error) throw error;
+      const profile = await getJobSeekerFullProfile(user.id);
 
       if (profile) {
         setProfileExists(true);
         setJobSeekerId(profile.id);
-
-        const [{ data: workData }, { data: eduData }] = await Promise.all([
-          supabase.from('Work_Experience').select('*').eq('job_seeker_id', profile.id),
-          supabase.from('Education').select('*').eq('job_seeker_id', profile.id),
-        ]);
 
         setProfileData({
           fullName: profile.full_name || user.full_name || '',
@@ -128,8 +143,16 @@ function Custom_Profile() {
           email: profile.email || user.email || '',
           phone: profile.phone_number ? String(profile.phone_number) : '',
           skills: normalizeStringArray(profile.skills),
+          softSkills: normalizeStringArray(profile.soft_skills),
+          certifications: normalizeStringArray(profile.certifications),
+          projects: Array.isArray(profile.projects) ? profile.projects : [],
+          portfolioUrl: profile.portfolio_url || '',
+          githubUrl: profile.github_url || '',
+          linkedinUrl: profile.linkedin_url || '',
+          preferredRole: profile.preferred_role || '',
+          preferredLocation: profile.preferred_location || '',
           languages: normalizeStringArray(profile.languages),
-          workExperience: (workData || []).map((exp) => ({
+          workExperience: (profile.workExperience || []).map((exp) => ({
             id: exp.id,
             jobRole: exp.role || '',
             company: exp.company || '',
@@ -137,7 +160,7 @@ function Custom_Profile() {
             endDate: exp.to || '',
             description: exp.description || '',
           })),
-          education: (eduData || []).map((edu) => ({
+          education: (profile.education || []).map((edu) => ({
             id: edu.id,
             title: edu.title || '',
             university: edu.university || '',
@@ -151,6 +174,8 @@ function Custom_Profile() {
         setBackgroundImage(profile.background_photo || null);
         setExistingCvUrl(profile.cv_link || null);
         setExistingCoverUrl(profile.cover_link || null);
+        setExistingCvFileId(profile.cv_file_id || '');
+        setExistingCoverFileId(profile.cover_file_id || '');
       } else {
         setProfileData((prev) => ({
           ...prev,
@@ -170,20 +195,15 @@ function Custom_Profile() {
     loadExistingProfile();
   }, [loadExistingProfile]);
 
-  const uploadFile = async (file, folder) => {
-    const fileExt = (file.name.split('.').pop() || 'bin').toLowerCase();
-    const randomPart =
-      typeof crypto !== 'undefined' && crypto.randomUUID
-        ? crypto.randomUUID()
-        : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const filePath = `${folder}/${user.id}-${randomPart}.${fileExt}`;
-
-    const { error } = await supabase.storage.from('Profile').upload(filePath, file);
-    if (error) throw error;
-
-    const { data } = supabase.storage.from('Profile').getPublicUrl(filePath);
-    return data.publicUrl;
-  };
+  const uploadFile = async (file, folder, isPrivate = false) =>
+    uploadProfileFileWithMeta(file, folder, user.id, {
+      isPrivate,
+      onProgress: (p) => {
+        if (typeof p?.progress === 'number') {
+          setUploadProgress(Math.round(p.progress));
+        }
+      },
+    });
 
   const validateImageFile = (file) => {
     if (!file) return false;
@@ -249,6 +269,55 @@ function Custom_Profile() {
     }));
   };
 
+  const handleAddSoftSkill = () => {
+    const trimmed = newSoftSkill.trim();
+    if (!trimmed) return;
+    if (profileData.softSkills.some((s) => s.toLowerCase() === trimmed.toLowerCase())) return;
+    setProfileData((prev) => ({ ...prev, softSkills: [...prev.softSkills, trimmed] }));
+    setNewSoftSkill('');
+  };
+
+  const handleAddCertification = () => {
+    const trimmed = newCertification.trim();
+    if (!trimmed) return;
+    if (profileData.certifications.some((c) => c.toLowerCase() === trimmed.toLowerCase())) return;
+    setProfileData((prev) => ({ ...prev, certifications: [...prev.certifications, trimmed] }));
+    setNewCertification('');
+  };
+
+  const handleAddProject = () => {
+    if (!projectForm.title.trim()) {
+      toast.warning('Please enter a project title.');
+      return;
+    }
+    if (projectForm.url.trim() && !safeExternalUrl(projectForm.url.trim())) {
+      toast.warning('Project URL must start with http:// or https://.');
+      return;
+    }
+    setProfileData((prev) => ({
+      ...prev,
+      projects: [...prev.projects, { id: Date.now(), ...projectForm }],
+    }));
+    setProjectForm({ title: '', url: '', description: '' });
+    setShowProjectForm(false);
+  };
+
+  const handleRemoveDocument = async (type) => {
+    if (type === 'cv') {
+      if (existingCvFileId) await deleteProfileFile(existingCvFileId);
+      setCvFile(null);
+      setExistingCvUrl(null);
+      setExistingCvFileId('');
+      toast.info('CV removed. Click Save Profile to confirm.');
+    } else {
+      if (existingCoverFileId) await deleteProfileFile(existingCoverFileId);
+      setCoverLetterFile(null);
+      setExistingCoverUrl(null);
+      setExistingCoverFileId('');
+      toast.info('Cover letter removed. Click Save Profile to confirm.');
+    }
+  };
+
   const handleAddLanguage = () => {
     const trimmed = newLanguage.trim();
     if (!trimmed) return;
@@ -308,7 +377,7 @@ function Custom_Profile() {
   };
 
   const handleSaveProfile = async () => {
-    if (!user || !supabase) {
+    if (!user || !isAppwriteConfigured) {
       toast.error('Please sign in to save your profile.');
       return;
     }
@@ -318,107 +387,90 @@ function Custom_Profile() {
       return;
     }
 
+    for (const [label, urlVal] of [
+      ['Portfolio URL', profileData.portfolioUrl],
+      ['GitHub URL', profileData.githubUrl],
+      ['LinkedIn URL', profileData.linkedinUrl],
+    ]) {
+      if (urlVal.trim() && !safeExternalUrl(urlVal.trim())) {
+        toast.warning(`${label} must be a valid http:// or https:// URL.`);
+        return;
+      }
+    }
+
     setSaving(true);
+    setUploadProgress(null);
     try {
       let profilePhotoUrl = profileImageFile ? null : profileImage;
       let backgroundPhotoUrl = backgroundImageFile ? null : backgroundImage;
       let cvUrl = existingCvUrl;
       let coverLetterUrl = existingCoverUrl;
+      let cvFileId = existingCvFileId;
+      let coverFileId = existingCoverFileId;
 
       if (profileImageFile) {
-        profilePhotoUrl = await uploadFile(profileImageFile, 'Profile');
+        const res = await uploadFile(profileImageFile, 'Profile', false);
+        profilePhotoUrl = res.url;
       }
       if (backgroundImageFile) {
-        backgroundPhotoUrl = await uploadFile(backgroundImageFile, 'Cover');
+        const res = await uploadFile(backgroundImageFile, 'Cover', false);
+        backgroundPhotoUrl = res.url;
       }
       if (cvFile instanceof File) {
-        cvUrl = await uploadFile(cvFile, 'CV');
+        const oldId = cvFileId;
+        const res = await uploadFile(cvFile, 'CV', true);
+        cvUrl = res.url;
+        cvFileId = res.fileId;
+        if (oldId) await deleteProfileFile(oldId);
       }
       if (coverLetterFile instanceof File) {
-        coverLetterUrl = await uploadFile(coverLetterFile, 'CoverLetter');
+        const oldId = coverFileId;
+        const res = await uploadFile(coverLetterFile, 'CoverLetter', true);
+        coverLetterUrl = res.url;
+        coverFileId = res.fileId;
+        if (oldId) await deleteProfileFile(oldId);
       }
 
-      const phoneDigits = profileData.phone.replace(/\D/g, '');
-      const parsedPhone = phoneDigits ? parseInt(phoneDigits, 10) : null;
+      const savedProfile = await saveJobSeekerProfile({
+        existingId: profileExists ? jobSeekerId : null,
+        userId: user.id,
+        profilePayload: {
+          full_name: profileData.fullName.trim(),
+          professional_bio: profileData.professionalBio.trim(),
+          email: profileData.email,
+          phone_number: profileData.phone.trim(),
+          skills: profileData.skills,
+          soft_skills: profileData.softSkills,
+          certifications: profileData.certifications,
+          projects: profileData.projects,
+          portfolio_url: profileData.portfolioUrl.trim(),
+          github_url: profileData.githubUrl.trim(),
+          linkedin_url: profileData.linkedinUrl.trim(),
+          preferred_role: profileData.preferredRole.trim(),
+          preferred_location: profileData.preferredLocation.trim(),
+          languages: profileData.languages,
+          profile_photo: profilePhotoUrl || '',
+          background_photo: backgroundPhotoUrl || '',
+          cv_link: cvUrl || '',
+          cover_link: coverLetterUrl || '',
+          cv_file_id: cvFileId || '',
+          cover_file_id: coverFileId || '',
+        },
+        workExperience: profileData.workExperience,
+        education: profileData.education,
+      });
 
-      const payload = {
-        user_id: user.id,
-        full_name: profileData.fullName.trim(),
-        professional_bio: profileData.professionalBio.trim(),
-        email: profileData.email,
-        phone_number: Number.isNaN(parsedPhone) ? null : parsedPhone,
-        skills: profileData.skills,
-        languages: profileData.languages,
-        profile_photo: profilePhotoUrl,
-        background_photo: backgroundPhotoUrl,
-        cv_link: cvUrl,
-        cover_link: coverLetterUrl,
-      };
-
-      let savedSeekerId = jobSeekerId;
-
-      if (profileExists && jobSeekerId) {
-        const { data, error } = await supabase
-          .from('Job_Seekers')
-          .update(payload)
-          .eq('id', jobSeekerId)
-          .eq('user_id', user.id)
-          .select('id')
-          .single();
-
-        if (error) throw error;
-        savedSeekerId = data.id;
-      } else {
-        const { data, error } = await supabase
-          .from('Job_Seekers')
-          .insert([payload])
-          .select('id')
-          .single();
-
-        if (error) throw error;
-        savedSeekerId = data.id;
-        setJobSeekerId(data.id);
-        setProfileExists(true);
-      }
-
-      // Replace work experience entries
-      await supabase.from('Work_Experience').delete().eq('job_seeker_id', savedSeekerId);
-      if (profileData.workExperience.length > 0) {
-        const { error: workErr } = await supabase.from('Work_Experience').insert(
-          profileData.workExperience.map((exp) => ({
-            job_seeker_id: savedSeekerId,
-            role: exp.jobRole,
-            company: exp.company,
-            from: exp.startDate || null,
-            to: exp.endDate || null,
-            description: exp.description || '',
-          }))
-        );
-        if (workErr) throw workErr;
-      }
-
-      // Replace education entries
-      await supabase.from('Education').delete().eq('job_seeker_id', savedSeekerId);
-      if (profileData.education.length > 0) {
-        const { error: eduErr } = await supabase.from('Education').insert(
-          profileData.education.map((edu) => ({
-            job_seeker_id: savedSeekerId,
-            title: edu.title,
-            university: edu.university,
-            from: edu.startDate || null,
-            to: edu.endDate || null,
-            description: edu.description || '',
-          }))
-        );
-        if (eduErr) throw eduErr;
-      }
-
+      setJobSeekerId(savedProfile.id);
+      setProfileExists(true);
       setExistingCvUrl(cvUrl);
       setExistingCoverUrl(coverLetterUrl);
+      setExistingCvFileId(cvFileId);
+      setExistingCoverFileId(coverFileId);
       setCvFile(null);
       setCoverLetterFile(null);
       setProfileImageFile(null);
       setBackgroundImageFile(null);
+      setUploadProgress(null);
 
       await refreshProfileStatus();
       toast.success('Your profile has been saved!');
@@ -436,7 +488,7 @@ function Custom_Profile() {
   }
 
   return (
-    <div className="min-h-[calc(100vh-4rem)] bg-gray-50 py-6 sm:py-8">
+    <div className="min-h-[calc(100vh-4rem)] bg-[#F8F9FA] py-6 sm:py-8">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Header */}
         <div className="mb-6 sm:mb-8">
@@ -455,7 +507,7 @@ function Custom_Profile() {
           <div className="lg:col-span-2 space-y-6">
             {/* Profile Photo */}
             <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200 flex flex-col items-center">
-              <div className="w-28 h-28 rounded-full border-4 border-[#87ED82] overflow-hidden bg-gray-100 flex items-center justify-center mb-4">
+              <div className="w-28 h-28 rounded-full border-4 border-[#2D8A68] overflow-hidden bg-[#EDF7F2] flex items-center justify-center mb-4">
                 {profileImage ? (
                   <img
                     src={profileImage}
@@ -477,7 +529,7 @@ function Custom_Profile() {
               <button
                 type="button"
                 onClick={() => profileImageRef.current?.click()}
-                className="bg-[#87ED82] text-gray-900 px-5 py-2 rounded-lg border border-gray-900 hover:bg-gray-900 hover:text-white transition-colors font-semibold text-sm flex items-center gap-2 mb-1.5"
+                className="bg-[#2D8A68] text-white px-5 py-2 rounded-lg hover:bg-[#237154] transition-colors font-semibold text-sm flex items-center gap-2 mb-1.5"
               >
                 <Camera size={16} />
                 {profileImage ? 'Change Photo' : 'Upload Photo'}
@@ -509,7 +561,7 @@ function Custom_Profile() {
                 <button
                   type="button"
                   onClick={() => backgroundImageRef.current?.click()}
-                  className="absolute bg-white/90 text-gray-900 px-4 py-2 rounded-lg border border-gray-900 hover:bg-gray-900 hover:text-white transition-colors font-medium text-sm flex items-center gap-2 shadow-sm"
+                  className="absolute bg-white/95 text-[#2D8A68] px-4 py-2 rounded-lg border border-[#2D8A68]/60 hover:bg-[#2D8A68] hover:text-white transition-colors font-semibold text-sm flex items-center gap-2 shadow-sm"
                 >
                   <ImageIcon size={15} />
                   {backgroundImage ? 'Change Background' : 'Upload Background'}
@@ -550,7 +602,7 @@ function Custom_Profile() {
                   <button
                     type="button"
                     onClick={() => setShowWorkExpForm(true)}
-                    className="bg-[#87ED82] text-gray-900 px-4 py-2 rounded-lg border border-gray-900 hover:bg-gray-900 hover:text-white transition-colors font-semibold text-xs sm:text-sm inline-flex items-center gap-1.5"
+                    className="bg-white text-[#2D8A68] px-4 py-2 rounded-lg border border-[#2D8A68]/60 hover:bg-[#EDF7F2] transition-colors font-semibold text-xs sm:text-sm inline-flex items-center gap-1.5"
                   >
                     <Plus size={16} />
                     Add Experience
@@ -634,7 +686,7 @@ function Custom_Profile() {
                     <button
                       type="button"
                       onClick={handleAddWorkExperience}
-                      className="bg-gray-900 text-white px-4 py-2 rounded-lg hover:bg-green-700 transition-colors font-medium text-sm"
+                      className="bg-[#2D8A68] text-white px-4 py-2 rounded-lg hover:bg-[#237154] transition-colors font-medium text-sm"
                     >
                       Save Experience
                     </button>
@@ -699,7 +751,7 @@ function Custom_Profile() {
                   <button
                     type="button"
                     onClick={() => setShowEducationForm(true)}
-                    className="bg-[#87ED82] text-gray-900 px-4 py-2 rounded-lg border border-gray-900 hover:bg-gray-900 hover:text-white transition-colors font-semibold text-xs sm:text-sm inline-flex items-center gap-1.5"
+                    className="bg-white text-[#2D8A68] px-4 py-2 rounded-lg border border-[#2D8A68]/60 hover:bg-[#EDF7F2] transition-colors font-semibold text-xs sm:text-sm inline-flex items-center gap-1.5"
                   >
                     <Plus size={16} />
                     Add Education
@@ -783,7 +835,7 @@ function Custom_Profile() {
                     <button
                       type="button"
                       onClick={handleAddEducation}
-                      className="bg-gray-900 text-white px-4 py-2 rounded-lg hover:bg-green-700 transition-colors font-medium text-sm"
+                      className="bg-[#2D8A68] text-white px-4 py-2 rounded-lg hover:bg-[#237154] transition-colors font-medium text-sm"
                     >
                       Save Education
                     </button>
@@ -832,6 +884,107 @@ function Custom_Profile() {
                 )}
               </div>
             </section>
+
+            {/* Projects Portfolio */}
+            <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <div>
+                  <h2 className="text-base font-semibold text-gray-900 flex items-center gap-2">
+                    <FolderGit2 size={17} className="text-[#2D8A68]" />
+                    Projects
+                  </h2>
+                  <p className="text-xs text-gray-600 mt-0.5">
+                    Showcase real applications, academic capstones, or open-source work.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowProjectForm((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#EDF7F2] text-[#2D8A68] text-xs font-semibold hover:bg-[#d8efe4]"
+                >
+                  <Plus size={14} />
+                  Add Project
+                </button>
+              </div>
+
+              {showProjectForm && (
+                <div className="mb-4 p-4 rounded-xl bg-gray-50 border border-gray-200 space-y-3">
+                  <input
+                    type="text"
+                    placeholder="Project title *"
+                    value={projectForm.title}
+                    onChange={(e) => setProjectForm((p) => ({ ...p, title: e.target.value }))}
+                    className="w-full h-10 px-3 border border-gray-300 rounded-lg text-sm bg-white"
+                  />
+                  <input
+                    type="url"
+                    placeholder="Live demo or repository URL (https://...)"
+                    value={projectForm.url}
+                    onChange={(e) => setProjectForm((p) => ({ ...p, url: e.target.value }))}
+                    className="w-full h-10 px-3 border border-gray-300 rounded-lg text-sm bg-white"
+                  />
+                  <textarea
+                    rows={2}
+                    placeholder="Key impact, stack, and outcomes..."
+                    value={projectForm.description}
+                    onChange={(e) => setProjectForm((p) => ({ ...p, description: e.target.value }))}
+                    className="w-full p-3 border border-gray-300 rounded-lg text-sm bg-white resize-none"
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={handleAddProject}
+                      className="px-4 py-2 bg-[#2D8A68] text-white rounded-lg text-xs font-semibold hover:bg-[#237154]"
+                    >
+                      Save Project
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowProjectForm(false)}
+                      className="px-4 py-2 bg-white border border-gray-300 text-gray-700 rounded-lg text-xs font-medium"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {profileData.projects.length === 0 ? (
+                <p className="text-xs text-gray-500 py-2">No projects added yet.</p>
+              ) : (
+                <div className="space-y-3">
+                  {profileData.projects.map((proj) => (
+                    <div
+                      key={proj.id || proj.title}
+                      className="p-3.5 rounded-xl bg-gray-50 border border-gray-100 flex items-start justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-gray-900">{proj.title}</div>
+                        {proj.url && (
+                          <div className="text-xs text-[#2B80E3] truncate">{proj.url}</div>
+                        )}
+                        {proj.description && (
+                          <p className="text-xs text-gray-600 mt-1">{proj.description}</p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setProfileData((prev) => ({
+                            ...prev,
+                            projects: prev.projects.filter((p) => p.id !== proj.id),
+                          }))
+                        }
+                        aria-label={`Remove ${proj.title}`}
+                        className="p-1.5 text-gray-400 hover:text-red-600 rounded-lg"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
           </div>
 
           {/* Right Column */}
@@ -839,7 +992,7 @@ function Custom_Profile() {
             {/* Full Name & Contact */}
             <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200 space-y-4">
               <h2 className="text-base font-semibold text-gray-900 flex items-center gap-2">
-                <Mail size={17} className="text-green-700" />
+                <Mail size={17} className="text-[#2D8A68]" />
                 Personal &amp; Contact Details
               </h2>
               <div>
@@ -883,6 +1036,67 @@ function Custom_Profile() {
                   placeholder="+94 7X XXX XXXX"
                 />
               </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="seeker-pref-role" className="block text-xs font-medium text-gray-700 mb-1">
+                    Preferred Role
+                  </label>
+                  <input
+                    id="seeker-pref-role"
+                    type="text"
+                    value={profileData.preferredRole}
+                    onChange={(e) =>
+                      setProfileData((prev) => ({ ...prev, preferredRole: e.target.value }))
+                    }
+                    className="w-full h-10 px-3 border border-gray-300 rounded-lg text-sm focus:border-gray-900 focus:outline-none"
+                    placeholder="e.g., Frontend Engineer"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="seeker-pref-loc" className="block text-xs font-medium text-gray-700 mb-1">
+                    Preferred Location
+                  </label>
+                  <input
+                    id="seeker-pref-loc"
+                    type="text"
+                    value={profileData.preferredLocation}
+                    onChange={(e) =>
+                      setProfileData((prev) => ({ ...prev, preferredLocation: e.target.value }))
+                    }
+                    className="w-full h-10 px-3 border border-gray-300 rounded-lg text-sm focus:border-gray-900 focus:outline-none"
+                    placeholder="e.g., Remote or Colombo"
+                  />
+                </div>
+              </div>
+            </section>
+
+            {/* Online Links */}
+            <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200 space-y-3">
+              <h2 className="text-base font-semibold text-gray-900 flex items-center gap-2">
+                <Globe size={17} className="text-[#2D8A68]" />
+                Portfolio &amp; Social Links
+              </h2>
+              <input
+                type="url"
+                value={profileData.portfolioUrl}
+                onChange={(e) => setProfileData((prev) => ({ ...prev, portfolioUrl: e.target.value }))}
+                placeholder="Portfolio URL (https://...)"
+                className="w-full h-10 px-3 border border-gray-300 rounded-lg text-sm focus:border-gray-900 focus:outline-none"
+              />
+              <input
+                type="url"
+                value={profileData.githubUrl}
+                onChange={(e) => setProfileData((prev) => ({ ...prev, githubUrl: e.target.value }))}
+                placeholder="GitHub URL (https://github.com/...)"
+                className="w-full h-10 px-3 border border-gray-300 rounded-lg text-sm focus:border-gray-900 focus:outline-none"
+              />
+              <input
+                type="url"
+                value={profileData.linkedinUrl}
+                onChange={(e) => setProfileData((prev) => ({ ...prev, linkedinUrl: e.target.value }))}
+                placeholder="LinkedIn URL (https://linkedin.com/in/...)"
+                className="w-full h-10 px-3 border border-gray-300 rounded-lg text-sm focus:border-gray-900 focus:outline-none"
+              />
             </section>
 
             {/* Skills */}
@@ -909,7 +1123,7 @@ function Custom_Profile() {
                 <button
                   type="button"
                   onClick={handleAddSkill}
-                  className="bg-gray-900 text-white px-4 rounded-lg hover:bg-green-700 transition-colors text-sm font-medium shrink-0"
+                  className="bg-[#2D8A68] text-white px-4 rounded-lg hover:bg-[#237154] transition-colors text-sm font-medium shrink-0"
                 >
                   Add
                 </button>
@@ -919,14 +1133,14 @@ function Custom_Profile() {
                 {profileData.skills.map((skill, index) => (
                   <span
                     key={`${skill}-${index}`}
-                    className="bg-green-50 text-green-900 border border-green-200 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium inline-flex items-center gap-1.5"
+                    className="bg-[#EDF7F2] text-[#2D8A68] border border-[#BCE0D0] px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium inline-flex items-center gap-1.5"
                   >
                     <span>{skill}</span>
                     <button
                       type="button"
                       onClick={() => handleRemoveSkill(skill)}
                       aria-label={`Remove ${skill}`}
-                      className="text-green-700 hover:text-red-600 transition-colors"
+                      className="text-[#2D8A68] hover:text-red-600 transition-colors"
                     >
                       <X size={13} />
                     </button>
@@ -935,10 +1149,112 @@ function Custom_Profile() {
               </div>
             </section>
 
+            {/* Soft Skills & Certifications */}
+            <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200 space-y-4">
+              <div>
+                <h2 className="text-base font-semibold text-gray-900 mb-2 flex items-center gap-2">
+                  <Award size={17} className="text-[#2D8A68]" />
+                  Soft Skills
+                </h2>
+                <div className="flex gap-2 mb-2.5">
+                  <input
+                    type="text"
+                    value={newSoftSkill}
+                    onChange={(e) => setNewSoftSkill(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddSoftSkill();
+                      }
+                    }}
+                    className="flex-1 min-w-0 h-9 px-3 border border-gray-300 rounded-lg text-xs sm:text-sm"
+                    placeholder="e.g., Leadership, Agile"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddSoftSkill}
+                    className="bg-[#2D8A68] text-white px-3.5 rounded-lg text-xs font-medium"
+                  >
+                    Add
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {profileData.softSkills.map((s) => (
+                    <span
+                      key={s}
+                      className="bg-gray-100 text-gray-800 px-2.5 py-1 rounded-lg text-xs inline-flex items-center gap-1"
+                    >
+                      {s}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setProfileData((prev) => ({
+                            ...prev,
+                            softSkills: prev.softSkills.filter((item) => item !== s),
+                          }))
+                        }
+                        aria-label={`Remove ${s}`}
+                      >
+                        <X size={12} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-gray-100">
+                <h3 className="text-sm font-semibold text-gray-900 mb-2">Certifications</h3>
+                <div className="flex gap-2 mb-2.5">
+                  <input
+                    type="text"
+                    value={newCertification}
+                    onChange={(e) => setNewCertification(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddCertification();
+                      }
+                    }}
+                    className="flex-1 min-w-0 h-9 px-3 border border-gray-300 rounded-lg text-xs sm:text-sm"
+                    placeholder="e.g., AWS Cloud Practitioner"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddCertification}
+                    className="bg-[#2D8A68] text-white px-3.5 rounded-lg text-xs font-medium"
+                  >
+                    Add
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {profileData.certifications.map((c) => (
+                    <span
+                      key={c}
+                      className="bg-amber-50 text-amber-900 border border-amber-200 px-2.5 py-1 rounded-lg text-xs inline-flex items-center gap-1"
+                    >
+                      {c}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setProfileData((prev) => ({
+                            ...prev,
+                            certifications: prev.certifications.filter((item) => item !== c),
+                          }))
+                        }
+                        aria-label={`Remove ${c}`}
+                      >
+                        <X size={12} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </section>
+
             {/* Languages */}
             <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
               <h2 className="text-base font-semibold text-gray-900 mb-1 flex items-center gap-2">
-                <Languages size={17} className="text-green-700" />
+                <Languages size={17} className="text-[#2D8A68]" />
                 Languages
               </h2>
               <p className="text-xs text-gray-600 mb-3">Add languages you communicate in.</p>
@@ -960,7 +1276,7 @@ function Custom_Profile() {
                 <button
                   type="button"
                   onClick={handleAddLanguage}
-                  className="bg-gray-900 text-white px-4 rounded-lg hover:bg-green-700 transition-colors text-sm font-medium shrink-0"
+                  className="bg-[#2D8A68] text-white px-4 rounded-lg hover:bg-[#237154] transition-colors text-sm font-medium shrink-0"
                 >
                   Add
                 </button>
@@ -986,17 +1302,34 @@ function Custom_Profile() {
               </div>
             </section>
 
-            {/* Documents */}
+            {/* Secure Resume & Document Manager */}
             <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200 space-y-4">
               <div>
                 <h2 className="text-base font-semibold text-gray-900 flex items-center gap-2">
-                  <FileText size={17} className="text-green-700" />
-                  Documents
+                  <FileText size={17} className="text-[#2D8A68]" />
+                  Resume &amp; Documents
                 </h2>
-                <p className="text-xs text-gray-600 mt-0.5">PDF, DOC, or DOCX (Max 10MB)</p>
+                <p className="text-xs text-gray-600 mt-0.5">
+                  PDF, DOC, or DOCX (Max 10MB) · Protected for authenticated access only
+                </p>
               </div>
 
-              <div>
+              {uploadProgress !== null && (
+                <div>
+                  <div className="flex justify-between text-xs text-gray-600 mb-1">
+                    <span>Uploading to Appwrite Storage...</span>
+                    <span className="font-semibold text-[#2D8A68]">{uploadProgress}%</span>
+                  </div>
+                  <div className="w-full h-2 bg-gray-200 rounded-full overflow-hidden">
+                    <div
+                      className="h-2 bg-[#2D8A68] transition-all"
+                      style={{ width: `${uploadProgress}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-2">
                 <input
                   type="file"
                   ref={cvRef}
@@ -1007,19 +1340,42 @@ function Custom_Profile() {
                 <button
                   type="button"
                   onClick={() => cvRef.current?.click()}
-                  className="w-full bg-[#87ED82] text-gray-900 py-2.5 px-4 rounded-lg border border-gray-900 hover:bg-gray-900 hover:text-white transition-colors font-semibold text-sm"
+                  className="w-full bg-[#2D8A68] text-white py-2.5 px-4 rounded-lg hover:bg-[#237154] transition-colors font-semibold text-sm"
                 >
-                  {cvFile || existingCvUrl ? 'Replace CV' : 'Upload CV'}
+                  {cvFile || existingCvUrl ? 'Replace Resume / CV' : 'Upload Resume / CV'}
                 </button>
                 {(cvFile || existingCvUrl) && (
-                  <p className="text-xs text-green-700 mt-1.5 flex items-center justify-center gap-1 truncate">
-                    <CheckCircle2 size={13} className="shrink-0" />
-                    <span className="truncate">{cvFile ? cvFile.name : 'CV uploaded on file'}</span>
-                  </p>
+                  <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#EDF7F2] text-xs text-[#2D8A68]">
+                    <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                      <CheckCircle2 size={13} className="shrink-0" />
+                      <span className="truncate">{cvFile ? cvFile.name : 'Resume on file'}</span>
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {existingCvFileId && !cvFile && (
+                        <a
+                          href={getFileDownloadUrl(existingCvFileId)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label="Download CV"
+                          className="p-1 hover:bg-white rounded"
+                        >
+                          <Download size={13} />
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveDocument('cv')}
+                        aria-label="Delete CV"
+                        className="p-1 text-red-600 hover:bg-white rounded"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </div>
                 )}
               </div>
 
-              <div>
+              <div className="space-y-2">
                 <input
                   type="file"
                   ref={coverLetterRef}
@@ -1030,19 +1386,42 @@ function Custom_Profile() {
                 <button
                   type="button"
                   onClick={() => coverLetterRef.current?.click()}
-                  className="w-full bg-white text-gray-900 py-2.5 px-4 rounded-lg border border-gray-900 hover:bg-gray-900 hover:text-white transition-colors font-semibold text-sm"
+                  className="w-full bg-white text-[#2D8A68] py-2.5 px-4 rounded-lg border border-[#2D8A68]/60 hover:bg-[#EDF7F2] transition-colors font-semibold text-sm"
                 >
                   {coverLetterFile || existingCoverUrl
                     ? 'Replace Cover Letter'
                     : 'Upload Cover Letter'}
                 </button>
                 {(coverLetterFile || existingCoverUrl) && (
-                  <p className="text-xs text-green-700 mt-1.5 flex items-center justify-center gap-1 truncate">
-                    <CheckCircle2 size={13} className="shrink-0" />
-                    <span className="truncate">
-                      {coverLetterFile ? coverLetterFile.name : 'Cover letter uploaded on file'}
+                  <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-gray-50 border border-gray-200 text-xs text-gray-700">
+                    <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                      <CheckCircle2 size={13} className="shrink-0 text-[#2D8A68]" />
+                      <span className="truncate">
+                        {coverLetterFile ? coverLetterFile.name : 'Cover letter on file'}
+                      </span>
                     </span>
-                  </p>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {existingCoverFileId && !coverLetterFile && (
+                        <a
+                          href={getFileDownloadUrl(existingCoverFileId)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label="Download Cover Letter"
+                          className="p-1 hover:bg-white rounded text-[#2D8A68]"
+                        >
+                          <Download size={13} />
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveDocument('coverLetter')}
+                        aria-label="Delete Cover Letter"
+                        className="p-1 text-red-600 hover:bg-white rounded"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </div>
                 )}
               </div>
             </section>
@@ -1052,7 +1431,7 @@ function Custom_Profile() {
               type="button"
               onClick={handleSaveProfile}
               disabled={saving}
-              className="w-full h-12 bg-gray-900 text-white rounded-xl hover:bg-green-700 transition-colors font-semibold text-sm sm:text-base disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-sm"
+              className="w-full h-12 bg-[#2D8A68] text-white rounded-xl hover:bg-[#237154] transition-colors font-semibold text-sm sm:text-base disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-sm"
             >
               {saving && <Loader2 size={17} className="animate-spin" />}
               {saving ? 'Saving Profile...' : profileExists ? 'Update Profile' : 'Save Profile'}

@@ -1,22 +1,68 @@
-import { supabase, supabaseConfigError } from '../supabaseClient';
-import { hashPassword, verifyPassword, validatePassword } from '../utils/passwordUtils';
+import {
+  account,
+  ID,
+  isAppwriteConfigured,
+  appwriteConfigError,
+} from '../lib/appwrite';
+import { validatePassword } from '../utils/passwordUtils';
 
-const VALID_ROLES = new Set(['jobseeker', 'employer']);
+const VALID_REGISTER_ROLES = new Set(['jobseeker', 'employer']);
+const VALID_ROLES = new Set(['jobseeker', 'employer', 'admin']);
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-const stripSensitiveUserFields = (user) => {
-  if (!user) return null;
-  const sanitized = { ...user };
-  delete sanitized.password_hash;
-  return sanitized;
+const normalizeAppwriteUser = (appwriteUser) => {
+  if (!appwriteUser) return null;
+  const labels = Array.isArray(appwriteUser.labels) ? appwriteUser.labels : [];
+  const role = labels.includes('admin')
+    ? 'admin'
+    : VALID_ROLES.has(appwriteUser.prefs?.role)
+      ? appwriteUser.prefs.role
+      : 'jobseeker';
+
+  return {
+    id: appwriteUser.$id,
+    email: appwriteUser.email,
+    full_name: appwriteUser.name || '',
+    role,
+    labels,
+    email_verified: Boolean(appwriteUser.emailVerification),
+    is_logged_in: true,
+    created_at: appwriteUser.$createdAt,
+    updated_at: appwriteUser.$updatedAt,
+    last_login: appwriteUser.accessedAt || appwriteUser.$updatedAt,
+    prefs: appwriteUser.prefs || {},
+  };
+};
+
+const formatAuthError = (error, fallbackMessage) => {
+  if (!error) return fallbackMessage;
+  if (error.code === 409) {
+    return 'An account with this email address already exists.';
+  }
+  if (error.code === 401) {
+    return error.type === 'user_invalid_credentials'
+      ? 'Invalid email or password.'
+      : error.message || 'Invalid email or password.';
+  }
+  if (error.code === 429) {
+    return 'Too many attempts. Please wait a moment and try again.';
+  }
+  return error.message || fallbackMessage;
+};
+
+const getOriginUrl = (pathname) => {
+  if (typeof window === 'undefined' || !window.location?.origin) {
+    return `http://localhost:5173${pathname}`;
+  }
+  return `${window.location.origin}${pathname}`;
 };
 
 export const authService = {
-  // Register new user with custom authentication
+  // Register new user with Appwrite Account + store role in account preferences
   async register(userData) {
     try {
-      if (!supabase) {
-        return { error: supabaseConfigError || 'Database client is not configured.' };
+      if (!isAppwriteConfigured) {
+        return { error: appwriteConfigError || 'Appwrite is not configured.' };
       }
 
       const email = (userData?.email || '').trim().toLowerCase();
@@ -32,7 +78,7 @@ export const authService = {
         return { error: 'Please enter a valid email address.' };
       }
 
-      if (!VALID_ROLES.has(userType)) {
+      if (!VALID_REGISTER_ROLES.has(userType)) {
         return { error: 'Please select a valid account type (Job Seeker or Employer).' };
       }
 
@@ -41,63 +87,56 @@ export const authService = {
         return { error: passwordCheck.message };
       }
 
-      // Check if user already exists (case-insensitive)
-      const { data: existingUser, error: checkError } = await supabase
-        .from('Users')
-        .select('id, email')
-        .ilike('email', email)
-        .maybeSingle();
+      // Create Appwrite user
+      await account.create({
+        userId: ID.unique(),
+        email,
+        password,
+        name: fullName,
+      });
 
-      if (checkError) {
-        console.error('Error checking existing user:', checkError);
-        return { error: 'Unable to verify account availability. Please check your connection and try again.' };
+      // Clear any stale local Appwrite session before creating a fresh one
+      try {
+        await account.deleteSession({ sessionId: 'current' });
+      } catch {
+        // Expected when no session exists
       }
 
-      if (existingUser) {
-        return { error: 'An account with this email address already exists.' };
-      }
+      // Sign in immediately so we can persist their role preference securely
+      await account.createEmailPasswordSession({ email, password });
+      const updatedUser = await account.updatePrefs({
+        prefs: { role: userType },
+      });
 
-      const hashedPassword = await hashPassword(password);
-
-      const { data, error } = await supabase
-        .from('Users')
-        .insert([
-          {
-            email,
-            password_hash: hashedPassword,
-            full_name: fullName,
-            role: userType,
-            email_verified: true,
-            is_logged_in: false,
-            updated_at: new Date().toISOString(),
-          },
-        ])
-        .select('id, email, full_name, role, email_verified, is_logged_in, created_at, updated_at')
-        .single();
-
-      if (error) {
-        console.error('Database insert error during registration:', error);
-        if (error.message?.includes('column') || error.message?.includes('null value')) {
-          return { error: 'Database schema mismatch. Please verify the Users table configuration.' };
-        }
-        return { error: error.message || 'Registration failed. Please try again.' };
+      // Best-effort verification email (non-blocking if SMTP/platform URL is not configured yet)
+      try {
+        await account.createEmailVerification({
+          url: getOriginUrl('/verify-email'),
+        });
+      } catch {
+        // Non-blocking — user can also trigger verification from Account & Security
       }
 
       return {
-        data,
-        message: 'Registration successful! You can now sign in.',
+        data: normalizeAppwriteUser(updatedUser),
+        message: 'Account created and signed in!',
       };
     } catch (error) {
-      console.error('Registration exception:', error);
-      return { error: 'Registration failed. Please check your internet connection and try again.' };
+      console.error('Appwrite registration error:', error);
+      return {
+        error: formatAuthError(
+          error,
+          'Registration failed. Please check your connection and try again.'
+        ),
+      };
     }
   },
 
-  // Login user with custom authentication
-  async login(emailInput, password, deviceInfo = '') {
+  // Login user with Appwrite email/password session
+  async login(emailInput, password) {
     try {
-      if (!supabase) {
-        return { error: supabaseConfigError || 'Database client is not configured.' };
+      if (!isAppwriteConfigured) {
+        return { error: appwriteConfigError || 'Appwrite is not configured.' };
       }
 
       const email = (emailInput || '').trim().toLowerCase();
@@ -105,199 +144,210 @@ export const authService = {
         return { error: 'Please enter a valid email and password.' };
       }
 
-      // Case-insensitive lookup preserves existing accounts regardless of original email casing
-      const { data: user, error } = await supabase
-        .from('Users')
-        .select('*')
-        .ilike('email', email)
-        .maybeSingle();
-
-      if (error) {
-        console.error('Database error during login:', error);
-        return { error: 'Unable to connect to the authentication server. Please try again.' };
+      // Clear any stale local Appwrite session before creating a fresh one
+      try {
+        await account.deleteSession({ sessionId: 'current' });
+      } catch {
+        // No existing session — expected
       }
 
-      if (!user) {
-        return { error: 'Invalid email or password.' };
-      }
-
-      if (!user.password_hash || user.password_hash === 'temp_hash') {
-        return { error: 'Account setup is incomplete. Please contact support.' };
-      }
-
-      // Verify password first before revealing session state
-      const isPasswordValid = await verifyPassword(password, user.password_hash);
-      if (!isPasswordValid) {
-        return { error: 'Invalid email or password.' };
-      }
-
-      // Enforce single-device policy, but auto-clear expired sessions so users are never permanently locked out
-      const sessionStillValid =
-        user.is_logged_in &&
-        user.session_expires_at &&
-        new Date(user.session_expires_at) > new Date();
-
-      if (sessionStillValid) {
-        return {
-          error: 'This account is currently active on another device. Please log out there first.',
-        };
-      }
-
-      const sessionToken = this.generateSessionToken();
-      const sessionExpires = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
-      const nowIso = new Date().toISOString();
-
-      const { error: updateError } = await supabase
-        .from('Users')
-        .update({
-          last_login: nowIso,
-          session_token: sessionToken,
-          session_expires_at: sessionExpires.toISOString(),
-          is_logged_in: true,
-          last_device_info: deviceInfo,
-          updated_at: nowIso,
-        })
-        .eq('id', user.id);
-
-      if (updateError) {
-        console.error('Session update error:', updateError);
-        return { error: 'Unable to start your session. Please try again.' };
-      }
-
-      const sanitizedUser = stripSensitiveUserFields(user);
+      await account.createEmailPasswordSession({ email, password });
+      const currentUser = await account.get();
 
       return {
-        data: {
-          ...sanitizedUser,
-          last_login: nowIso,
-          is_logged_in: true,
-          session_token: sessionToken,
-          session_expires_at: sessionExpires.toISOString(),
-        },
+        data: normalizeAppwriteUser(currentUser),
       };
     } catch (error) {
-      console.error('Login exception:', error);
-      return { error: 'Sign in failed. Please check your connection and try again.' };
+      console.error('Appwrite login error:', error);
+      return {
+        error: formatAuthError(error, 'Sign in failed. Please check your credentials.'),
+      };
     }
   },
 
-  // Logout user
-  async logout(sessionToken) {
+  // Logout current Appwrite session
+  async logout() {
     try {
-      if (!supabase || !sessionToken) {
-        return { success: true };
-      }
-
-      const { data: user, error: findError } = await supabase
-        .from('Users')
-        .select('id')
-        .eq('session_token', sessionToken)
-        .maybeSingle();
-
-      if (findError || !user) {
-        return { success: true };
-      }
-
-      const { error: updateError } = await supabase
-        .from('Users')
-        .update({
-          session_token: null,
-          session_expires_at: null,
-          is_logged_in: false,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', user.id);
-
-      if (updateError) {
-        console.error('Logout update error:', updateError);
-        return { error: 'Logout failed: ' + updateError.message };
-      }
-
+      if (!isAppwriteConfigured) return { success: true };
+      await account.deleteSession({ sessionId: 'current' });
       return { success: true };
     } catch (error) {
-      console.error('Logout exception:', error);
-      return { error: 'Logout failed: ' + error.message };
+      if (error?.code === 401) {
+        return { success: true };
+      }
+      console.error('Appwrite logout error:', error);
+      return { error: error.message || 'Logout failed.' };
     }
   },
 
-  // Validate session token
-  async validateSession(sessionToken) {
+  // Get currently authenticated Appwrite user
+  async getCurrentUser() {
     try {
-      if (!supabase || !sessionToken) {
-        return { valid: false, error: 'Invalid session' };
-      }
-
-      const { data: user, error } = await supabase
-        .from('Users')
-        .select('*')
-        .eq('session_token', sessionToken)
-        .maybeSingle();
-
-      if (error || !user || !user.is_logged_in) {
-        return { valid: false, error: 'Invalid session' };
-      }
-
-      if (!user.session_expires_at || new Date(user.session_expires_at) < new Date()) {
-        await this.logout(sessionToken);
-        return { valid: false, error: 'Session expired' };
-      }
-
-      return { valid: true, user: stripSensitiveUserFields(user) };
+      if (!isAppwriteConfigured) return null;
+      const appwriteUser = await account.get();
+      return normalizeAppwriteUser(appwriteUser);
     } catch (error) {
-      console.error('Session validation error:', error);
-      return { valid: false, error: 'Session validation failed' };
-    }
-  },
-
-  // Get current user by session token
-  async getCurrentUser(sessionToken) {
-    try {
-      const sessionResult = await this.validateSession(sessionToken);
-      if (!sessionResult.valid) {
-        return null;
+      if (error?.code !== 401) {
+        console.error('Appwrite session check error:', error);
       }
-      return sessionResult.user;
-    } catch (error) {
-      console.error('Error getting current user:', error);
       return null;
     }
   },
 
-  // Generate cryptographically secure session token
-  generateSessionToken() {
-    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-      const bytes = new Uint8Array(32);
-      crypto.getRandomValues(bytes);
-      const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-      return `hh_${hex}`;
-    }
-    return `hh_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
-  },
-
-  // Force logout user across devices (authenticated user settings)
-  async forceLogout(userId) {
+  // Send Appwrite email verification link
+  async sendVerificationEmail() {
     try {
-      if (!supabase || !userId) {
-        return { error: 'Unable to sign out session.' };
+      if (!isAppwriteConfigured) {
+        return { error: appwriteConfigError || 'Appwrite is not configured.' };
       }
-
-      const { error } = await supabase
-        .from('Users')
-        .update({
-          session_token: null,
-          session_expires_at: null,
-          is_logged_in: false,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', userId);
-
-      if (error) {
-        return { error: error.message };
-      }
-
+      await account.createEmailVerification({
+        url: getOriginUrl('/verify-email'),
+      });
       return { success: true };
     } catch (error) {
-      return { error: error.message };
+      console.error('Appwrite email verification error:', error);
+      return {
+        error: formatAuthError(error, 'Unable to send verification email right now.'),
+      };
+    }
+  },
+
+  // Complete Appwrite email verification using userId and secret from redirect URL
+  async completeEmailVerification(userId, secret) {
+    try {
+      if (!isAppwriteConfigured) {
+        return { error: appwriteConfigError || 'Appwrite is not configured.' };
+      }
+      if (!userId || !secret) {
+        return { error: 'Invalid or incomplete verification link.' };
+      }
+      await account.updateEmailVerification({ userId, secret });
+      return { success: true };
+    } catch (error) {
+      console.error('Appwrite updateEmailVerification error:', error);
+      return {
+        error: formatAuthError(
+          error,
+          'Verification link is invalid or has expired. Please request a new one.'
+        ),
+      };
+    }
+  },
+
+  // Send Appwrite password recovery email
+  async requestPasswordRecovery(emailInput) {
+    try {
+      if (!isAppwriteConfigured) {
+        return { error: appwriteConfigError || 'Appwrite is not configured.' };
+      }
+      const email = (emailInput || '').trim().toLowerCase();
+      if (!EMAIL_REGEX.test(email)) {
+        return { error: 'Please enter a valid email address.' };
+      }
+
+      await account.createRecovery({
+        email,
+        url: getOriginUrl('/reset-password'),
+      });
+      return { success: true };
+    } catch (error) {
+      console.error('Appwrite password recovery error:', error);
+      return {
+        error: formatAuthError(error, 'Unable to send password reset email.'),
+      };
+    }
+  },
+
+  // Complete password recovery using userId, secret, and new password
+  async completePasswordRecovery(userId, secret, newPassword) {
+    try {
+      if (!isAppwriteConfigured) {
+        return { error: appwriteConfigError || 'Appwrite is not configured.' };
+      }
+      if (!userId || !secret) {
+        return { error: 'Invalid or incomplete password reset link.' };
+      }
+      const passwordCheck = validatePassword(newPassword);
+      if (!passwordCheck.valid) {
+        return { error: passwordCheck.message };
+      }
+
+      await account.updateRecovery({
+        userId,
+        secret,
+        password: newPassword,
+      });
+      return { success: true };
+    } catch (error) {
+      console.error('Appwrite updateRecovery error:', error);
+      return {
+        error: formatAuthError(
+          error,
+          'Password reset link is invalid or has expired. Please request a new one.'
+        ),
+      };
+    }
+  },
+
+  // Change password for currently authenticated user
+  async updatePassword(oldPassword, newPassword) {
+    try {
+      if (!isAppwriteConfigured) {
+        return { error: appwriteConfigError || 'Appwrite is not configured.' };
+      }
+      if (!oldPassword) {
+        return { error: 'Please enter your current password.' };
+      }
+      const passwordCheck = validatePassword(newPassword);
+      if (!passwordCheck.valid) {
+        return { error: passwordCheck.message };
+      }
+
+      await account.updatePassword({
+        password: newPassword,
+        oldPassword,
+      });
+      return { success: true };
+    } catch (error) {
+      console.error('Appwrite updatePassword error:', error);
+      return {
+        error: formatAuthError(error, 'Unable to update password. Please verify your current password.'),
+      };
+    }
+  },
+
+  // Sign out all sessions across all devices
+  async forceLogout() {
+    try {
+      if (!isAppwriteConfigured) return { error: 'Appwrite is not configured.' };
+      await account.deleteSessions();
+      return { success: true };
+    } catch (error) {
+      console.error('Appwrite deleteSessions error:', error);
+      return { error: error.message || 'Unable to sign out all devices.' };
+    }
+  },
+
+  // List active sessions for the current user
+  async listSessions() {
+    try {
+      if (!isAppwriteConfigured) return [];
+      const res = await account.listSessions();
+      return res.sessions || [];
+    } catch {
+      return [];
+    }
+  },
+
+  // Revoke a specific session by ID
+  async revokeSession(sessionId) {
+    try {
+      if (!isAppwriteConfigured) return { error: 'Appwrite is not configured.' };
+      await account.deleteSession({ sessionId });
+      return { success: true };
+    } catch (error) {
+      console.error('Appwrite revokeSession error:', error);
+      return { error: error.message || 'Unable to revoke session.' };
     }
   },
 };

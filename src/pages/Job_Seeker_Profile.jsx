@@ -14,10 +14,18 @@ import {
   ExternalLink,
   AlertCircle,
   RefreshCw,
+  Globe,
+  FolderGit2,
+  Download,
 } from 'lucide-react';
 import { useAuth } from '../contexts/useAuth';
-import { supabase, supabaseConfigError } from '../supabaseClient';
-import { normalizeStringArray, safeExternalUrl, formatDate } from '../utils/sanitize';
+import { isAppwriteConfigured, appwriteConfigError } from '../lib/appwrite';
+import {
+  getJobSeekerFullProfile,
+  calculateProfileCompletion,
+  getFileDownloadUrl,
+} from '../services/appwriteDb';
+import { safeExternalUrl, formatDate } from '../utils/sanitize';
 import LoadingSpinner from '../components/LoadingSpinner';
 
 function Job_Seeker_Profile() {
@@ -28,8 +36,8 @@ function Job_Seeker_Profile() {
 
   const loadProfileData = useCallback(async () => {
     if (!user) return;
-    if (!supabase) {
-      setError(supabaseConfigError || 'Database connection is not configured.');
+    if (!isAppwriteConfigured) {
+      setError(appwriteConfigError || 'Appwrite database is not configured.');
       setLoading(false);
       return;
     }
@@ -38,31 +46,8 @@ function Job_Seeker_Profile() {
     setError(null);
 
     try {
-      const { data: profile, error: profileErr } = await supabase
-        .from('Job_Seekers')
-        .select('*')
-        .eq('user_id', user.id)
-        .maybeSingle();
-
-      if (profileErr) throw profileErr;
-
-      if (!profile) {
-        setProfileData(null);
-        return;
-      }
-
-      const [{ data: workExp }, { data: education }] = await Promise.all([
-        supabase.from('Work_Experience').select('*').eq('job_seeker_id', profile.id),
-        supabase.from('Education').select('*').eq('job_seeker_id', profile.id),
-      ]);
-
-      setProfileData({
-        ...profile,
-        skills: normalizeStringArray(profile.skills),
-        languages: normalizeStringArray(profile.languages),
-        workExperience: workExp || [],
-        education: education || [],
-      });
+      const profile = await getJobSeekerFullProfile(user.id);
+      setProfileData(profile || null);
     } catch (err) {
       console.error('Error loading job seeker profile:', err);
       setError('Unable to load your profile right now.');
@@ -109,7 +94,7 @@ function Job_Seeker_Profile() {
           </p>
           <Link
             to="/custom-profile"
-            className="inline-flex items-center justify-center bg-[#87ED82] text-gray-900 px-6 py-2.5 rounded-lg border border-gray-900 hover:bg-gray-900 hover:text-white transition-colors font-semibold text-sm"
+            className="inline-flex items-center justify-center bg-[#2D8A68] text-white px-6 py-2.5 rounded-lg hover:bg-[#237154] transition-colors font-semibold text-sm"
           >
             Create Profile
           </Link>
@@ -120,9 +105,13 @@ function Job_Seeker_Profile() {
 
   const safeCvLink = safeExternalUrl(profileData.cv_link);
   const safeCoverLink = safeExternalUrl(profileData.cover_link);
+  const safePortfolio = safeExternalUrl(profileData.portfolio_url);
+  const safeGithub = safeExternalUrl(profileData.github_url);
+  const safeLinkedin = safeExternalUrl(profileData.linkedin_url);
+  const completion = calculateProfileCompletion(profileData);
 
   return (
-    <div className="min-h-[calc(100vh-4rem)] w-full bg-gray-50 py-6 sm:py-8">
+    <div className="min-h-[calc(100vh-4rem)] w-full bg-[#F8F9FA] py-6 sm:py-8">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Back Button */}
         <div className="mb-5">
@@ -162,7 +151,7 @@ function Job_Seeker_Profile() {
             {/* Overview */}
             <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
               <div className="flex flex-col sm:flex-row items-start gap-4">
-                <div className="w-16 h-16 border-2 border-[#87ED82] rounded-full overflow-hidden bg-gray-100 flex items-center justify-center shrink-0">
+                <div className="w-16 h-16 border-2 border-[#2D8A68] rounded-full overflow-hidden bg-[#EDF7F2] flex items-center justify-center shrink-0">
                   {profileData.profile_photo ? (
                     <img
                       src={profileData.profile_photo}
@@ -200,21 +189,95 @@ function Job_Seeker_Profile() {
             </section>
 
             {/* Skills */}
-            {profileData.skills.length > 0 && (
-              <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
-                <h2 className="text-lg sm:text-xl font-bold text-gray-900 pb-3 mb-4 border-b border-gray-100 flex items-center gap-2">
-                  <Award size={20} className="text-green-700" />
+            {(profileData.skills.length > 0 || profileData.soft_skills?.length > 0) && (
+              <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200 space-y-4">
+                <h2 className="text-lg sm:text-xl font-bold text-gray-900 pb-3 border-b border-gray-100 flex items-center gap-2">
+                  <Award size={20} className="text-[#2D8A68]" />
                   Skills &amp; Expertise
                 </h2>
-                <div className="flex flex-wrap gap-2.5">
-                  {profileData.skills.map((skill, index) => (
-                    <span
-                      key={`${skill}-${index}`}
-                      className="bg-green-50 text-green-900 px-3.5 py-1.5 rounded-lg font-medium text-sm border border-green-200"
-                    >
-                      {skill}
-                    </span>
-                  ))}
+                {profileData.skills.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {profileData.skills.map((skill, index) => (
+                      <span
+                        key={`${skill}-${index}`}
+                        className="bg-[#EDF7F2] text-[#2D8A68] px-3 py-1.5 rounded-lg font-medium text-xs sm:text-sm border border-[#BCE0D0]"
+                      >
+                        {skill}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {profileData.soft_skills?.length > 0 && (
+                  <div>
+                    <div className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">
+                      Soft Skills
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {profileData.soft_skills.map((skill, index) => (
+                        <span
+                          key={`${skill}-${index}`}
+                          className="bg-gray-100 text-gray-800 px-3 py-1 rounded-lg text-xs font-medium"
+                        >
+                          {skill}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {profileData.certifications?.length > 0 && (
+                  <div>
+                    <div className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">
+                      Certifications
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {profileData.certifications.map((cert, index) => (
+                        <span
+                          key={`${cert}-${index}`}
+                          className="bg-amber-50 text-amber-900 border border-amber-200 px-3 py-1 rounded-lg text-xs font-medium"
+                        >
+                          {cert}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* Projects */}
+            {profileData.projects?.length > 0 && (
+              <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
+                <h2 className="text-lg sm:text-xl font-bold text-gray-900 pb-3 mb-4 border-b border-gray-100 flex items-center gap-2">
+                  <FolderGit2 size={20} className="text-[#2D8A68]" />
+                  Featured Projects
+                </h2>
+                <div className="space-y-4">
+                  {profileData.projects.map((proj, idx) => {
+                    const projUrl = safeExternalUrl(proj.url);
+                    return (
+                      <div key={proj.id || idx} className="p-4 rounded-xl bg-gray-50 border border-gray-100">
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="text-sm sm:text-base font-semibold text-gray-900">{proj.title}</h3>
+                          {projUrl && (
+                            <a
+                              href={projUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-[#2B80E3] hover:underline"
+                            >
+                              View
+                              <ExternalLink size={12} />
+                            </a>
+                          )}
+                        </div>
+                        {proj.description && (
+                          <p className="text-xs sm:text-sm text-gray-600 mt-1.5 leading-relaxed">
+                            {proj.description}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </section>
             )}
@@ -223,12 +286,12 @@ function Job_Seeker_Profile() {
             {profileData.workExperience.length > 0 && (
               <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
                 <h2 className="text-lg sm:text-xl font-bold text-gray-900 pb-3 mb-5 border-b border-gray-100 flex items-center gap-2">
-                  <Briefcase size={20} className="text-green-700" />
+                  <Briefcase size={20} className="text-[#2D8A68]" />
                   Work Experience
                 </h2>
                 <div className="space-y-6">
                   {profileData.workExperience.map((exp) => (
-                    <div key={exp.id} className="border-l-4 border-[#87ED82] pl-4">
+                    <div key={exp.id} className="border-l-4 border-[#2D8A68] pl-4">
                       <h3 className="text-base sm:text-lg font-semibold text-gray-900">
                         {exp.role}
                       </h3>
@@ -255,12 +318,12 @@ function Job_Seeker_Profile() {
             {profileData.education.length > 0 && (
               <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
                 <h2 className="text-lg sm:text-xl font-bold text-gray-900 pb-3 mb-5 border-b border-gray-100 flex items-center gap-2">
-                  <GraduationCap size={20} className="text-green-700" />
+                  <GraduationCap size={20} className="text-[#2D8A68]" />
                   Education &amp; Qualifications
                 </h2>
                 <div className="space-y-6">
                   {profileData.education.map((edu) => (
-                    <div key={edu.id} className="border-l-4 border-[#87ED82] pl-4">
+                    <div key={edu.id} className="border-l-4 border-[#2D8A68] pl-4">
                       <h3 className="text-base sm:text-lg font-semibold text-gray-900">
                         {edu.title}
                       </h3>
@@ -286,25 +349,87 @@ function Job_Seeker_Profile() {
 
           {/* Right Column */}
           <div className="space-y-6">
-            {/* Edit Profile CTA */}
-            <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200 text-center">
+            {/* Edit Profile CTA & Strength */}
+            <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200 space-y-3">
+              <div className="flex items-center justify-between text-xs font-semibold">
+                <span className="text-gray-600">Profile Strength</span>
+                <span className="text-[#2D8A68]">{completion.percentage}%</span>
+              </div>
+              <div className="w-full h-2 bg-gray-200 rounded-full overflow-hidden">
+                <div
+                  className="h-2 bg-[#2D8A68] rounded-full"
+                  style={{ width: `${completion.percentage}%` }}
+                />
+              </div>
               <Link
                 to="/custom-profile"
-                className="w-full bg-[#87ED82] text-gray-900 py-2.5 px-4 rounded-lg border border-gray-900 hover:bg-gray-900 hover:text-white transition-colors font-semibold text-sm flex items-center justify-center gap-2"
+                className="w-full bg-[#2D8A68] text-white py-2.5 px-4 rounded-lg hover:bg-[#237154] transition-colors font-semibold text-sm flex items-center justify-center gap-2"
               >
                 <User size={16} />
                 Edit Profile
               </Link>
-              <p className="text-gray-500 text-xs mt-2.5">
-                Update your skills, work history, photos, and documents.
-              </p>
+              {(profileData.preferred_role || profileData.preferred_location) && (
+                <div className="pt-2 border-t border-gray-100 text-xs text-gray-600 space-y-1">
+                  {profileData.preferred_role && (
+                    <div><strong>Target Role:</strong> {profileData.preferred_role}</div>
+                  )}
+                  {profileData.preferred_location && (
+                    <div><strong>Preferred Location:</strong> {profileData.preferred_location}</div>
+                  )}
+                </div>
+              )}
             </section>
+
+            {/* Online Links */}
+            {(safePortfolio || safeGithub || safeLinkedin) && (
+              <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
+                <h2 className="text-base font-bold text-gray-900 pb-3 mb-3 border-b border-gray-100 flex items-center gap-2">
+                  <Globe size={17} className="text-[#2D8A68]" />
+                  Online Presence
+                </h2>
+                <div className="space-y-2 text-sm">
+                  {safePortfolio && (
+                    <a
+                      href={safePortfolio}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center justify-between p-2.5 rounded-lg bg-gray-50 hover:bg-[#EDF7F2] text-gray-800 hover:text-[#2D8A68] transition-colors"
+                    >
+                      <span>Portfolio</span>
+                      <ExternalLink size={14} />
+                    </a>
+                  )}
+                  {safeGithub && (
+                    <a
+                      href={safeGithub}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center justify-between p-2.5 rounded-lg bg-gray-50 hover:bg-[#EDF7F2] text-gray-800 hover:text-[#2D8A68] transition-colors"
+                    >
+                      <span>GitHub</span>
+                      <ExternalLink size={14} />
+                    </a>
+                  )}
+                  {safeLinkedin && (
+                    <a
+                      href={safeLinkedin}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center justify-between p-2.5 rounded-lg bg-gray-50 hover:bg-[#EDF7F2] text-gray-800 hover:text-[#2D8A68] transition-colors"
+                    >
+                      <span>LinkedIn</span>
+                      <ExternalLink size={14} />
+                    </a>
+                  )}
+                </div>
+              </section>
+            )}
 
             {/* Languages */}
             {profileData.languages.length > 0 && (
               <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
                 <h2 className="text-base font-bold text-gray-900 pb-3 mb-4 border-b border-gray-100 flex items-center gap-2">
-                  <Languages size={18} className="text-green-700" />
+                  <Languages size={18} className="text-[#2D8A68]" />
                   Languages
                 </h2>
                 <div className="space-y-2.5">
@@ -314,7 +439,7 @@ function Job_Seeker_Profile() {
                       className="flex items-center justify-between p-3 bg-gray-50 rounded-lg border border-gray-100"
                     >
                       <span className="text-gray-900 font-medium text-sm">{language}</span>
-                      <span className="text-green-700 text-xs font-semibold">Proficient</span>
+                      <span className="text-[#2D8A68] text-xs font-semibold">Proficient</span>
                     </div>
                   ))}
                 </div>
@@ -324,28 +449,39 @@ function Job_Seeker_Profile() {
             {/* Documents */}
             <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
               <h2 className="text-base font-bold text-gray-900 pb-3 mb-4 border-b border-gray-100 flex items-center gap-2">
-                <FileText size={18} className="text-green-700" />
+                <FileText size={18} className="text-[#2D8A68]" />
                 Documents
               </h2>
               <div className="space-y-3">
                 {safeCvLink && (
-                  <a
-                    href={safeCvLink}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center justify-between p-3 bg-gray-50 rounded-lg border border-gray-200 hover:border-green-400 transition-colors"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <FileText size={19} className="text-green-700 shrink-0" />
+                  <div className="flex items-center justify-between p-3 bg-gray-50 rounded-lg border border-gray-200 gap-2">
+                    <a
+                      href={safeCvLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-3 min-w-0 flex-1 hover:text-[#2D8A68]"
+                    >
+                      <FileText size={19} className="text-[#2D8A68] shrink-0" />
                       <div className="min-w-0">
                         <div className="text-gray-900 font-medium text-sm truncate">
                           Curriculum Vitae
                         </div>
-                        <div className="text-gray-500 text-xs">Open CV Document</div>
+                        <div className="text-gray-500 text-xs">View CV Document</div>
                       </div>
-                    </div>
-                    <ExternalLink size={15} className="text-green-700 shrink-0" />
-                  </a>
+                    </a>
+                    {profileData.cv_file_id && (
+                      <a
+                        href={getFileDownloadUrl(profileData.cv_file_id)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="Download CV"
+                        aria-label="Download CV"
+                        className="p-1.5 text-[#2D8A68] hover:bg-white rounded-lg shrink-0"
+                      >
+                        <Download size={15} />
+                      </a>
+                    )}
+                  </div>
                 )}
 
                 {safeCoverLink && (
@@ -356,7 +492,7 @@ function Job_Seeker_Profile() {
                     className="flex items-center justify-between p-3 bg-gray-50 rounded-lg border border-gray-200 hover:border-green-400 transition-colors"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <FileText size={19} className="text-green-700 shrink-0" />
+                      <FileText size={19} className="text-[#2D8A68] shrink-0" />
                       <div className="min-w-0">
                         <div className="text-gray-900 font-medium text-sm truncate">
                           Cover Letter
@@ -364,7 +500,7 @@ function Job_Seeker_Profile() {
                         <div className="text-gray-500 text-xs">Open Cover Letter</div>
                       </div>
                     </div>
-                    <ExternalLink size={15} className="text-green-700 shrink-0" />
+                    <ExternalLink size={15} className="text-[#2D8A68] shrink-0" />
                   </a>
                 )}
 

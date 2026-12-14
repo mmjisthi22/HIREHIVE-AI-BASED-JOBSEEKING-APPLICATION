@@ -1,0 +1,921 @@
+{
+  "projectId": "6b1ecbf7001a741f16e2",
+  "projectName": "HireHive",
+  "endpoint": "https://nyc.cloud.appwrite.io/v1",
+  "tablesDB": [
+    {
+      "$id": "6b1ff715000da7e5a6c0",
+      "name": "HireHive",
+      "enabled": true
+    }
+  ],
+  "tables": [
+    {
+      "$id": "job_seekers",
+      "databaseId": "6b1ff715000da7e5a6c0",
+      "name": "Job Seekers",
+      "enabled": true,
+      "rowSecurity": true,
+      "$permissions": [
+        "read(\"any\")",
+        "create(\"users\")"
+      ],
+      "columns": [
+        {
+          "key": "user_id",
+          "type": "string",
+          "size": 64,
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "full_name",
+          "type": "string",
+          "size": 255,
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "email",
+          "type": "string",
+          "size": 255,
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "phone_number",
+          "type": "string",
+          "size": 64,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "professional_bio",
+          "type": "string",
+          "size": 65535,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "skills",
+          "type": "string",
+          "size": 128,
+          "required": false,
+          "array": true
+        },
+        {
+          "key": "soft_skills",
+          "type": "string",
+          "size": 128,
+          "required": false,
+          "array": true
+        },
+        {
+          "key": "certifications",
+          "type": "string",
+          "size": 255,
+          "required": false,
+          "array": true
+        },
+        {
+          "key": "languages",
+          "type": "string",
+          "size": 64,
+          "required": false,
+          "array": true
+        },
+        {
+          "key": "projects_json",
+          "type": "string",
+          "size": 65535,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "portfolio_url",
+          "type": "string",
+          "size": 512,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "github_url",
+          "type": "string",
+          "size": 512,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "linkedin_url",
+          "type": "string",
+          "size": 512,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "preferred_role",
+          "type": "string",
+          "size": 128,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "preferred_location",
+          "type": "string",
+          "size": 128,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "profile_photo",
+          "type": "string",
+          "size": 1024,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "background_photo",
+          "type": "string",
+          "size": 1024,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "cv_link",
+          "type": "string",
+          "size": 1024,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "cover_link",
+          "type": "string",
+          "size": 1024,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "cv_file_id",
+          "type": "string",
+          "size": 64,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "cover_file_id",
+          "type": "string",
+          "size": 64,
+          "required": false,
+          "array": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "idx_job_seekers_user_id",
+          "type": "unique",
+          "columns": [
+            "user_id"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "$id": "work_experience",
+      "databaseId": "6b1ff715000da7e5a6c0",
+      "name": "Work Experience",
+      "enabled": true,
+      "rowSecurity": true,
+      "$permissions": [
+        "read(\"any\")",
+        "create(\"users\")"
+      ],
+      "columns": [
+        {
+          "key": "job_seeker_id",
+          "type": "string",
+          "size": 64,
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "role",
+          "type": "string",
+          "size": 255,
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "company",
+          "type": "string",
+          "size": 255,
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "from",
+          "type": "string",
+          "size": 32,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "to",
+          "type": "string",
+          "size": 32,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "description",
+          "type": "string",
+          "size": 65535,
+          "required": false,
+          "array": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "idx_work_exp_seeker_id",
+          "type": "key",
+          "columns": [
+            "job_seeker_id"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "$id": "education",
+      "databaseId": "6b1ff715000da7e5a6c0",
+      "name": "Education",
+      "enabled": true,
+      "rowSecurity": true,
+      "$permissions": [
+        "read(\"any\")",
+        "create(\"users\")"
+      ],
+      "columns": [
+        {
+          "key": "job_seeker_id",
+          "type": "string",
+          "size": 64,
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "title",
+          "type": "string",
+          "size": 255,
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "university",
+          "type": "string",
+          "size": 255,
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "from",
+          "type": "string",
+          "size": 32,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "to",
+          "type": "string",
+          "size": 32,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "description",
+          "type": "string",
+          "size": 65535,
+          "required": false,
+          "array": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "idx_education_seeker_id",
+          "type": "key",
+          "columns": [
+            "job_seeker_id"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "$id": "employers",
+      "databaseId": "6b1ff715000da7e5a6c0",
+      "name": "Employers",
+      "enabled": true,
+      "rowSecurity": true,
+      "$permissions": [
+        "read(\"any\")",
+        "create(\"users\")"
+      ],
+      "columns": [
+        {
+          "key": "user_id",
+          "type": "string",
+          "size": 64,
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "company_name",
+          "type": "string",
+          "size": 255,
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "industry",
+          "type": "string",
+          "size": 128,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "location",
+          "type": "string",
+          "size": 255,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "description",
+          "type": "string",
+          "size": 65535,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "about_us",
+          "type": "string",
+          "size": 65535,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "website",
+          "type": "string",
+          "size": 512,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "logo",
+          "type": "string",
+          "size": 1024,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "cover",
+          "type": "string",
+          "size": 1024,
+          "required": false,
+          "array": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "idx_employers_user_id",
+          "type": "unique",
+          "columns": [
+            "user_id"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "$id": "jobs",
+      "databaseId": "6b1ff715000da7e5a6c0",
+      "name": "Jobs",
+      "enabled": true,
+      "rowSecurity": true,
+      "$permissions": [
+        "read(\"any\")",
+        "create(\"users\")"
+      ],
+      "columns": [
+        {
+          "key": "employer_id",
+          "type": "string",
+          "size": 64,
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "title",
+          "type": "string",
+          "size": 255,
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "description",
+          "type": "string",
+          "size": 65535,
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "details",
+          "type": "string",
+          "size": 65535,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "responsibilities",
+          "type": "string",
+          "size": 65535,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "requirements",
+          "type": "string",
+          "size": 65535,
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "preferred_skills",
+          "type": "string",
+          "size": 65535,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "benefits",
+          "type": "string",
+          "size": 65535,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "category",
+          "type": "string",
+          "size": 128,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "salary_range",
+          "type": "string",
+          "size": 128,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "job_type",
+          "type": "string",
+          "size": 64,
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "work_type",
+          "type": "string",
+          "size": 32,
+          "required": false,
+          "default": "On-site",
+          "array": false
+        },
+        {
+          "key": "experience_level",
+          "type": "string",
+          "size": 64,
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "education_req",
+          "type": "string",
+          "size": 255,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "application_deadline",
+          "type": "string",
+          "size": 64,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "posted_at",
+          "type": "string",
+          "size": 64,
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "status",
+          "type": "string",
+          "size": 32,
+          "required": true,
+          "array": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "idx_jobs_employer_id",
+          "type": "key",
+          "columns": [
+            "employer_id"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "idx_jobs_status",
+          "type": "key",
+          "columns": [
+            "status"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "idx_jobs_posted_at",
+          "type": "key",
+          "columns": [
+            "posted_at"
+          ],
+          "orders": [
+            "DESC"
+          ]
+        },
+        {
+          "key": "idx_jobs_category",
+          "type": "key",
+          "columns": [
+            "category"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        }
+      ]
+    },
+    {
+      "$id": "applications",
+      "databaseId": "6b1ff715000da7e5a6c0",
+      "name": "Applications",
+      "enabled": true,
+      "rowSecurity": true,
+      "$permissions": [
+        "read(\"users\")",
+        "create(\"users\")",
+        "update(\"users\")",
+        "delete(\"users\")"
+      ],
+      "columns": [
+        {
+          "key": "job_seeker_id",
+          "type": "string",
+          "size": 64,
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "employer_id",
+          "type": "string",
+          "size": 64,
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "job_id",
+          "type": "string",
+          "size": 64,
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "status",
+          "type": "string",
+          "size": 64,
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "applied_date",
+          "type": "string",
+          "size": 64,
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "status_history_json",
+          "type": "string",
+          "size": 65535,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "recruiter_notes",
+          "type": "string",
+          "size": 65535,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "interview_date",
+          "type": "string",
+          "size": 64,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "interview_notes",
+          "type": "string",
+          "size": 65535,
+          "required": false,
+          "array": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "idx_apps_seeker_id",
+          "type": "key",
+          "columns": [
+            "job_seeker_id"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "idx_apps_employer_id",
+          "type": "key",
+          "columns": [
+            "employer_id"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "idx_apps_job_id",
+          "type": "key",
+          "columns": [
+            "job_id"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "idx_apps_applied_date",
+          "type": "key",
+          "columns": [
+            "applied_date"
+          ],
+          "orders": [
+            "DESC"
+          ]
+        }
+      ]
+    },
+    {
+      "$id": "notifications",
+      "databaseId": "6b1ff715000da7e5a6c0",
+      "name": "Notifications",
+      "enabled": true,
+      "rowSecurity": true,
+      "$permissions": [
+        "read(\"users\")",
+        "create(\"users\")",
+        "update(\"users\")",
+        "delete(\"users\")"
+      ],
+      "columns": [
+        {
+          "key": "job_seeker_id",
+          "type": "string",
+          "size": 64,
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "job_id",
+          "type": "string",
+          "size": 64,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "employer_id",
+          "type": "string",
+          "size": 64,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "recipient_user_id",
+          "type": "string",
+          "size": 64,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "recipient_role",
+          "type": "string",
+          "size": 32,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "action_url",
+          "type": "string",
+          "size": 255,
+          "required": false,
+          "array": false
+        },
+        {
+          "key": "title",
+          "type": "string",
+          "size": 255,
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "message",
+          "type": "string",
+          "size": 65535,
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "viewed",
+          "type": "boolean",
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "date",
+          "type": "string",
+          "size": 64,
+          "required": true,
+          "array": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "idx_notifs_seeker_id",
+          "type": "key",
+          "columns": [
+            "job_seeker_id"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "idx_notifs_recipient_uid",
+          "type": "key",
+          "columns": [
+            "recipient_user_id"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "idx_notifs_viewed",
+          "type": "key",
+          "columns": [
+            "viewed"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "idx_notifs_date",
+          "type": "key",
+          "columns": [
+            "date"
+          ],
+          "orders": [
+            "DESC"
+          ]
+        }
+      ]
+    },
+    {
+      "$id": "saved_jobs",
+      "databaseId": "6b1ff715000da7e5a6c0",
+      "name": "Saved Jobs",
+      "enabled": true,
+      "rowSecurity": true,
+      "$permissions": [
+        "create(\"users\")"
+      ],
+      "columns": [
+        {
+          "key": "user_id",
+          "type": "string",
+          "size": 64,
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "job_id",
+          "type": "string",
+          "size": 64,
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "saved_at",
+          "type": "string",
+          "size": 64,
+          "required": true,
+          "array": false
+        }
+      ],
+      "indexes": [
+        {
+          "key": "idx_saved_jobs_user_id",
+          "type": "key",
+          "columns": [
+            "user_id"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "idx_saved_jobs_job_id",
+          "type": "key",
+          "columns": [
+            "job_id"
+          ],
+          "orders": [
+            "ASC"
+          ]
+        },
+        {
+          "key": "idx_saved_jobs_saved_at",
+          "type": "key",
+          "columns": [
+            "saved_at"
+          ],
+          "orders": [
+            "DESC"
+          ]
+        }
+      ]
+    }
+  ],
+  "buckets": [
+    {
+      "$id": "profile_files",
+      "name": "Profile Files & Documents",
+      "enabled": true,
+      "fileSecurity": true,
+      "$permissions": [
+        "read(\"any\")",
+        "create(\"users\")",
+        "update(\"users\")",
+        "delete(\"users\")"
+      ],
+      "maximumFileSize": 10485760,
+      "allowedFileExtensions": [
+        "jpg",
+        "jpeg",
+        "png",
+        "webp",
+        "pdf",
+        "doc",
+        "docx"
+      ],
+      "compression": "none",
+      "encryption": true,
+      "antivirus": true
+    }
+  ]
+}

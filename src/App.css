@@ -3,19 +3,24 @@
 @theme {
   --font-sans: "Sora", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --breakpoint-xs: 30rem;
-  --color-brand: #87ED82;
-  --color-brand-hover: #6EE268;
-  --color-brand-deep: #15803D;
-  --color-ink: #1A1A1A;
-  --color-muted: #4D4D4D;
+  --color-brand: #2D8A68;
+  --color-brand-hover: #237154;
+  --color-brand-soft: #EDF7F2;
+  --color-brand-border: #BCE0D0;
+  --color-link: #2B80E3;
+  --color-ink: #111827;
+  --color-muted: #6B7280;
   --color-surface: #F8F9FA;
 }
 
 :root {
   --white: #FFFFFF;
-  --green: #87ED82;
-  --dark-grey: #1A1A1A;
-  --light-grey: #4D4D4D;
+  --brand: #2D8A68;
+  --brand-hover: #237154;
+  --brand-soft: #EDF7F2;
+  --link-blue: #2B80E3;
+  --dark-grey: #111827;
+  --light-grey: #6B7280;
   --off-white: #F8F9FA;
 }
 
@@ -30,6 +35,7 @@
   body {
     margin: 0;
     min-height: 100vh;
+    background-color: var(--off-white);
     overflow-x: clip;
   }
 
@@ -39,8 +45,8 @@
   }
 
   ::selection {
-    color: var(--dark-grey);
-    background-color: var(--green);
+    color: #ffffff;
+    background-color: var(--brand);
   }
 }
 
@@ -51,7 +57,7 @@
 }
 
 .scrollbar-custom::-webkit-scrollbar-track {
-  background: #f3f4f6;
+  background: transparent;
 }
 
 .scrollbar-custom::-webkit-scrollbar-thumb {
@@ -65,13 +71,13 @@
 
 .scrollbar-custom {
   scrollbar-width: thin;
-  scrollbar-color: #d1d5db #f3f4f6;
+  scrollbar-color: #d1d5db transparent;
 }
 
-/* Subtle toast / notification slide-in */
+/* Subtle toast / dropdown slide-in */
 @keyframes slide-down {
   from {
-    transform: translateY(-12px);
+    transform: translateY(-10px);
     opacity: 0;
   }
   to {
@@ -81,29 +87,29 @@
 }
 
 .animate-slide-down {
-  animation: slide-down 0.25s ease-out;
+  animation: slide-down 0.2s ease-out;
 }
 
 /* Range slider styling (Job Management salary range) */
 .hh-slider::-webkit-slider-thumb {
   appearance: none;
-  height: 20px;
-  width: 20px;
+  height: 18px;
+  width: 18px;
   border-radius: 9999px;
-  background: #16a34a;
+  background: #2D8A68;
   cursor: pointer;
   border: 2px solid #ffffff;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22);
 }
 
 .hh-slider::-moz-range-thumb {
-  height: 20px;
-  width: 20px;
+  height: 18px;
+  width: 18px;
   border-radius: 9999px;
-  background: #16a34a;
+  background: #2D8A68;
   cursor: pointer;
   border: 2px solid #ffffff;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22);
 }
 
 /* Rich text editor and sanitized rich-text rendering */
@@ -115,7 +121,7 @@
 
 .hh-rich-editor h2,
 .hh-rich-content h2 {
-  font-size: 1.25rem;
+  font-size: 1.15rem;
   font-weight: 700;
   margin: 0.75rem 0 0.5rem;
   color: #111827;
@@ -123,7 +129,7 @@
 
 .hh-rich-editor h3,
 .hh-rich-content h3 {
-  font-size: 1.1rem;
+  font-size: 1.025rem;
   font-weight: 600;
   margin: 0.75rem 0 0.375rem;
   color: #1f2937;
@@ -133,14 +139,14 @@
 .hh-rich-content ul {
   list-style-type: disc;
   margin: 0.5rem 0;
-  padding-left: 1.5rem;
+  padding-left: 1.4rem;
 }
 
 .hh-rich-editor ol,
 .hh-rich-content ol {
   list-style-type: decimal;
   margin: 0.5rem 0;
-  padding-left: 1.5rem;
+  padding-left: 1.4rem;
 }
 
 .hh-rich-editor li,
@@ -149,7 +155,7 @@
 }
 
 .hh-rich-content p {
-  margin-bottom: 0.75rem;
+  margin-bottom: 0.65rem;
 }
 
 .hh-rich-content p:last-child {

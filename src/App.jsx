@@ -7,7 +7,7 @@ import ErrorBoundary from './components/ErrorBoundary';
 import NavigationBar from './components/NavigationBar';
 import ProtectedRoute from './components/ProtectedRoute';
 import LoadingSpinner from './components/LoadingSpinner';
-import { isSupabaseConfigured, supabaseConfigError } from './supabaseClient';
+import { isAppwriteConfigured, appwriteConfigError } from './lib/appwrite';
 import { AlertTriangle } from 'lucide-react';
 
 // Route-level code splitting for faster initial page load
@@ -15,8 +15,11 @@ const Home = lazy(() => import('./pages/Home'));
 const FindJobs = lazy(() => import('./pages/Find-Jobs'));
 const JobDetails = lazy(() => import('./pages/JobDetails'));
 const Login = lazy(() => import('./pages/Login'));
+const ResetPassword = lazy(() => import('./pages/ResetPassword'));
 const VerifyEmail = lazy(() => import('./pages/VerifyEmail'));
 const Profile = lazy(() => import('./pages/Profile'));
+const CandidateDashboard = lazy(() => import('./pages/CandidateDashboard'));
+const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
 const Custom_Profile = lazy(() => import('./pages/Custom_Profile'));
 const Custom_Profile_Employee = lazy(() => import('./pages/Custom_Profile_Employee'));
 const Job_Seeker_Profile = lazy(() => import('./pages/Job_Seeker_Profile'));
@@ -35,15 +38,15 @@ function App() {
       <ToastProvider>
         <AuthProvider>
           <Router>
-            <div className="flex flex-col min-h-screen bg-gray-50">
-              {!isSupabaseConfigured && (
+            <div className="flex flex-col min-h-screen bg-[#F8F9FA]">
+              {!isAppwriteConfigured && (
                 <div
                   role="alert"
                   className="bg-amber-50 border-b border-amber-300 px-4 py-3 text-amber-900 text-sm"
                 >
                   <div className="max-w-7xl mx-auto flex items-start gap-2.5">
                     <AlertTriangle size={18} className="text-amber-700 shrink-0 mt-0.5" />
-                    <span>{supabaseConfigError}</span>
+                    <span>{appwriteConfigError}</span>
                   </div>
                 </div>
               )}
@@ -56,22 +59,51 @@ function App() {
                     {/* Public Routes */}
                     <Route path="/" element={<Home />} />
                     <Route path="/login" element={<Login initialMode="login" />} />
+                    <Route path="/sign-in" element={<Login initialMode="login" />} />
                     <Route path="/register" element={<Login initialMode="register" />} />
+                    <Route path="/sign-up" element={<Login initialMode="register" />} />
+                    <Route path="/reset-password" element={<ResetPassword />} />
                     <Route path="/verify-email" element={<VerifyEmail />} />
                     <Route path="/jobs" element={<FindJobs />} />
                     <Route path="/jobs/:id" element={<JobDetails />} />
 
-                    {/* Authenticated Account Route (Any Role) */}
+                    {/* Authenticated Shared Routes (Any Role) */}
                     <Route
                       path="/profile"
                       element={
-                        <ProtectedRoute requireProfile={true}>
+                        <ProtectedRoute requireProfile={false}>
                           <Profile />
+                        </ProtectedRoute>
+                      }
+                    />
+                    <Route
+                      path="/notifications"
+                      element={
+                        <ProtectedRoute requireProfile={false}>
+                          <Job_Seeker_Nortification />
+                        </ProtectedRoute>
+                      }
+                    />
+
+                    {/* Administrator Route (Server-Verified RBAC) */}
+                    <Route
+                      path="/admin"
+                      element={
+                        <ProtectedRoute allowedRoles={['admin']} requireProfile={false}>
+                          <AdminDashboard />
                         </ProtectedRoute>
                       }
                     />
 
                     {/* Job Seeker Routes */}
+                    <Route
+                      path="/dashboard"
+                      element={
+                        <ProtectedRoute allowedRoles={['jobseeker']} requireProfile={true}>
+                          <CandidateDashboard />
+                        </ProtectedRoute>
+                      }
+                    />
                     <Route
                       path="/custom-profile"
                       element={

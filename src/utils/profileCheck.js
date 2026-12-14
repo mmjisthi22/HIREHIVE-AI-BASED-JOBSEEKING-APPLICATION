@@ -1,36 +1,27 @@
-import { supabase } from '../supabaseClient';
+import { isAppwriteConfigured } from '../lib/appwrite';
+import { getJobSeekerByUserId, getEmployerByUserId } from '../services/appwriteDb';
 
 export const checkJobSeekerProfile = async (userId) => {
-  if (!supabase || !userId) {
+  if (!isAppwriteConfigured || !userId) {
     return { exists: false, profileId: null, error: null };
   }
 
   try {
-    const { data, error } = await supabase
-      .from('Job_Seekers')
-      .select('id')
-      .eq('user_id', userId)
-      .maybeSingle();
-
-    return { exists: !!data && !error, profileId: data?.id || null, error };
+    const profile = await getJobSeekerByUserId(userId);
+    return { exists: !!profile, profileId: profile?.id || null, error: null };
   } catch (error) {
     return { exists: false, profileId: null, error };
   }
 };
 
 export const checkEmployerProfile = async (userId) => {
-  if (!supabase || !userId) {
+  if (!isAppwriteConfigured || !userId) {
     return { exists: false, profileId: null, error: null };
   }
 
   try {
-    const { data, error } = await supabase
-      .from('Employers')
-      .select('EmployerID')
-      .eq('User_id', userId)
-      .maybeSingle();
-
-    return { exists: !!data && !error, profileId: data?.EmployerID || null, error };
+    const profile = await getEmployerByUserId(userId);
+    return { exists: !!profile, profileId: profile?.id || null, error: null };
   } catch (error) {
     return { exists: false, profileId: null, error };
   }

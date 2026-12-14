@@ -1,0 +1,7 @@
+{
+  "name": "application-notifier",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "src/main.js"
+}
+

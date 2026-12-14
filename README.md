@@ -1,31 +1,36 @@
-# HireHive — AI-Based Job-Seeking Application
+# HireHive — AI-Based Job-Seeking & Recruitment Platform
 
-HireHive is a full-stack React and Supabase job-seeking and recruitment platform that connects job seekers with employers and enhances hiring decisions with AI-powered eligibility analysis, skill-gap detection, and candidate-fit prediction.
+HireHive is a full-stack **React 19 + Vite 7 + Tailwind CSS v4 + Appwrite** job-seeking and recruitment platform connecting job seekers, employers, and administrators with real-time workflows and server-side AI career intelligence.
 
 ---
 
 ## Main Features
 
-### For Job Seekers
-- **Account & Profile Management**: Create and update a professional profile with photo, cover image, bio, skills, languages, work experience, education, CV, and cover letter uploads.
-- **Smart Job Discovery**: Browse active job postings with full-text search, autocomplete suggestions, and multi-criteria filtering (job title, location, company, experience level, and job type).
-- **One-Click Applications & Tracking**: Apply to active roles with duplicate-application protection, track statuses (`Applied`, `Short Listed`, `Selected for Interview`, `Rejected`), and withdraw eligible applications.
-- **AI Career Studio (`/ai-tools`)**:
-  - **AI Skill Gap Analyzer**: Compare your profile against any active HireHive posting or a custom target role to inspect matched skills, missing skill gaps, and actionable next steps.
-  - **Candidate Fit Predictions**: Automatically ranks active job postings by predicted fit against your profile.
-- **Per-Job AI Eligibility Scoring**: Check your match percentage and skill alignment directly on job cards (`/jobs`) and job detail pages (`/jobs/:id`).
-- **Real-Time Notifications**: Receive instant notifications when submitting applications or when employers shortlist, invite, or update your application status.
+### Candidate / Job Seeker Module
+- **Candidate Dashboard (`/dashboard`)**: Profile completion score with actionable checklist, active applications & advancing pipeline KPIs, explainable AI recommended jobs, Appwrite-synced saved jobs, priority skills to learn, and live activity feed.
+- **Rich Profile & Secure Resume Manager (`/custom-profile`, `/jobseeker-profile`)**: Technical skills, soft skills, certifications, featured projects portfolio, work experience, education, languages, portfolio/GitHub/LinkedIn links, preferred role/location, and private Appwrite Storage CV/Cover Letter uploads (`Role.users()` read scope) with upload progress bar, replacement (deletes old file), download, and deletion.
+- **3-Column Master-Detail Job Explorer (`/` & `/jobs`)**: Debounced search, location lookup, search history, filters (Show By, Job Category, Location, Salary, Job Type, Experience, Work Type, Company), sorting, pagination, Appwrite-synced Saved Jobs (`saved_jobs`), and inline one-click applications with duplicate protection.
+- **Full Application Tracking (`/my-applications`)**: 7-stage lifecycle (`Applied`, `Under Review`, `Short Listed`, `Selected for Interview`, `Offered`, `Rejected`, `Withdrawn`), expandable status history timeline with timestamps, interview schedules, and live **Appwrite Realtime** updates.
+- **4-Tab AI Career Studio (`/ai-tools`)** powered by the deployed `ai-career-analyzer` Appwrite Cloud Function:
+  - **AI Skill Gap Analyzer**: Matched skills, transferable partial skills, missing gaps, transparent weighted score breakdown (`Skills /50`, `Experience /25`, `Profile & Education /15`, `Preferences /10`), learning priorities, curated resources, and suggested portfolio projects.
+  - **AI Job Recommendations**: Explains how every recommended job's match score is calculated.
+  - **AI Resume Analyzer**: Upload `.pdf`/`.txt` or paste resume content to extract skills, check ATS section completeness & formatting/readability issues, and compare against any active job without fabricating qualifications.
+  - **AI Career Assistant**: Multi-turn interactive career coach with conversation history and live profile/job context.
 
-### For Employers
-- **Company Profile Management**: Build and update your company profile with logo, cover banner, industry, location, website, and About Us details.
-- **Job Posting Management (`/job-management`)**: Create, edit, publish/draft, search, filter, and delete job postings with salary range sliders and a sanitized rich-text editor.
-- **Applicants Management (`/applicants-management`)**: Review candidates per posting, filter by skills and years of experience, inspect complete candidate profiles and documents, run **AI Candidate Fit Predictions**, and shortlist, invite for interview, or reject applicants.
-- **Recruitment Analytics (`/analytics`)**: Track total and active job posts, total applications, interview conversion rate, application status distribution (Doughnut chart), and applications per job opening (Bar chart).
+### Employer / Recruiter Module
+- **Employer Dashboard & Analytics (`/analytics`)**: Active/total postings, pending reviews, interview pipeline, conversion rate, recent applicants feed, Chart.js Doughnut & Bar analytics, and live Appwrite Realtime updates.
+- **Company Profile Management (`/employer-profile`, `/custom-profile-employee`)**: Logo, cover banner, industry, location, website, and About Us details.
+- **Job Management (`/job-management`)**: Full CRUD with category, job type, work type (`On-site`/`Remote`/`Hybrid`), preferred skills, benefits, salary sliders, deadline validation, publish/draft/end states, and sanitized rich-text editor.
+- **Applicants Management (`/applicants-management`)**: Live Realtime applicant updates, skills & experience filtering, full 7-stage status selector, persistent **private recruiter notes**, **interview date & candidate instructions**, and explainable AI Candidate Fit scoring.
+- **Employer Notifications (`/notifications`)**: Real-time unread badges and alerts whenever candidates apply.
 
-### Platform & Security
-- **Role-Based Access Control (RBAC)**: Strict route protection separates guest, job seeker, and employer routes with automatic profile-completion redirects.
-- **Single-Device Session Tracking**: Cryptographically generated session tokens (`crypto.getRandomValues`) with automatic expiration cleanup and manual session sign-out.
-- **XSS & URL Sanitization**: Rich-text HTML descriptions are sanitized before saving and rendering, and external links are restricted to safe `http://` and `https://` URLs.
+### Administrator Module
+- **Server-Verified Admin Console (`/admin`)**: Protected by both frontend RBAC (`ProtectedRoute`) and **strict server-side identity verification** inside `application-notifier`'s `/admin` route (checks `x-appwrite-user-id` against Appwrite Users API for the `admin` label or `prefs.role === 'admin'`).
+- Platform KPIs, user search & suspend/reactivate moderation, job moderation (Active/Draft/Ended/Delete), companies & application overview, and one-click maintenance cleanup.
+
+### Authentication & Security
+- Full **Appwrite Account** authentication: Sign Up (Job Seeker / Employer), Sign In, Sign Out, Email Verification (`/verify-email`), Forgot Password & Password Reset (`/reset-password`), Change Password, and Active Devices / Session Revocation (`/profile`).
+- HTML XSS sanitization (`sanitizeHtml`), strict URL validation (`safeExternalUrl`), private Storage permissions for resumes (`Role.users()`), server-side rate limiting in `ai-career-analyzer`, and zero secret keys in browser bundles.
 
 ---
 
@@ -33,181 +38,80 @@ HireHive is a full-stack React and Supabase job-seeking and recruitment platform
 
 | Layer | Technology |
 | --- | --- |
-| Frontend Framework | React 19 + Vite 7 |
-| Routing | React Router DOM 7 (with route-level `React.lazy` code splitting) |
-| Styling | Tailwind CSS v4 (`@tailwindcss/vite`) + Sora Typography |
-| Icons | Lucide React |
-| Data Visualization | Chart.js 4 + `react-chartjs-2` |
-| Backend & Storage | Supabase (`@supabase/supabase-js`) |
-| Password Hashing | `bcryptjs` |
-| AI Analysis | DeepSeek Chat API (via optional proxy or local key) with built-in deterministic skill-gap & fit fallback engine |
-| Linting | ESLint 9 (`@eslint/js`, `eslint-plugin-react-hooks`, `eslint-plugin-react-refresh`) |
+| Frontend | React 19 + Vite 7 + React Router DOM 7 (lazy code splitting) |
+| Styling & Charts | Tailwind CSS v4 (`@tailwindcss/vite`), Lucide React, Chart.js 4 |
+| Backend | Appwrite Web SDK (`appwrite` v30) — Account, TablesDB, Storage, Realtime, Functions |
+| Serverless Functions | Appwrite Cloud Functions (`node-22`): `ai-career-analyzer`, `application-notifier` |
+| AI Provider | Server-side DeepSeek Chat API (via optional Appwrite Function env var `DEEPSEEK_API_KEY`) + deterministic explainable fallback engine |
+| Testing & Linting | Vitest 3, ESLint 9 (`@eslint/js`, `react-hooks`, `react-refresh`) |
 
 ---
 
-## Folder Structure
+## Prerequisites & Installation
 
-```text
-HIREHIVE-AI-BASED-JOBSEEKING-APPLICATION/
-├── public/
-│   └── icon.svg                        # Brand favicon
-├── src/
-│   ├── assets/
-│   │   ├── background.svg              # Lightweight vector brand glow
-│   │   ├── icon.svg
-│   │   └── logo.svg
-│   ├── components/
-│   │   ├── ConfirmDialog.jsx           # Accessible confirmation modal
-│   │   ├── ErrorBoundary.jsx           # Application-wide React error boundary
-│   │   ├── LoadingSpinner.jsx          # Standardised loading state
-│   │   ├── NavigationBar.jsx           # Responsive role-aware navbar & mobile drawer
-│   │   └── ProtectedRoute.jsx          # Auth, RBAC, and profile-completion guard
-│   ├── contexts/
-│   │   ├── AuthContext.jsx             # Auth provider and session lifecycle
-│   │   ├── ToastContext.jsx            # Global toast notification provider
-│   │   ├── useAuth.js                  # Auth context hook
-│   │   └── useToast.js                 # Toast notification hook
-│   ├── hooks/
-│   │   └── useEligibilityCheck.js      # Job card eligibility check state hook
-│   ├── pages/
-│   │   ├── AI_Tools.jsx                # AI Skill Gap Analyzer & Fit Predictions
-│   │   ├── Analytics.jsx               # Employer analytics & Chart.js dashboards
-│   │   ├── Applicants_Management.jsx   # Employer applicant review & AI fit scoring
-│   │   ├── Custom_Profile.jsx          # Job seeker profile create/edit form
-│   │   ├── Custom_Profile_Employee.jsx # Employer company profile create/edit form
-│   │   ├── Employer_Profile.jsx        # Company profile view
-│   │   ├── Find-Jobs.jsx               # Public job search, filters, and AI scoring
-│   │   ├── Home.jsx                    # Landing page with functional job search
-│   │   ├── Job_Management.jsx          # Employer job CRUD & rich-text editor
-│   │   ├── Job_Seeker_Nortification.jsx# Job seeker notification inbox
-│   │   ├── Job_Seeker_Profile.jsx      # Job seeker profile view
-│   │   ├── JobDetails.jsx              # Full job view, apply flow & AI analysis
-│   │   ├── Login.jsx                   # Sign-in and registration page (/login, /register)
-│   │   ├── My_Application.jsx          # Job seeker application tracker
-│   │   ├── NotFound.jsx                # 404 fallback page
-│   │   ├── Profile.jsx                 # Account details & session management
-│   │   └── VerifyEmail.jsx             # Account verification info page
-│   ├── services/
-│   │   ├── aiEligibilityService.js     # AI eligibility, skill-gap & fit prediction engine
-│   │   └── authService.js              # Custom auth & session service
-│   ├── utils/
-│   │   ├── passwordUtils.js            # Password strength validation & bcrypt helpers
-│   │   ├── profileCheck.js             # Job seeker / employer profile existence checks
-│   │   └── sanitize.js                 # HTML sanitizer, URL validator & formatters
-│   ├── App.css                         # Tailwind v4 setup, theme tokens & custom styles
-│   ├── App.jsx                         # Router, lazy routes & providers
-│   ├── main.jsx                        # Application entry point
-│   └── supabaseClient.js               # Validated Supabase client initialization
-├── .env.example                        # Environment variable template
-├── .gitignore
-├── eslint.config.js
-├── index.html
-├── package.json
-└── vite.config.js
+- **Node.js**: v18.18+ (v20 LTS or newer recommended)
+- **npm**: v9+
+- **Appwrite Project**: Cloud (`https://nyc.cloud.appwrite.io/v1`, Project ID `6b1ecbf7001a741f16e2`) or self-hosted Appwrite 1.8+
+
+```bash
+git clone <repository-url>
+cd HIREHIVE-AI-BASED-JOBSEEKING-APPLICATION
+npm install
+cp .env.example .env
+```
+
+Configure `.env`:
+```env
+VITE_APPWRITE_ENDPOINT=https://nyc.cloud.appwrite.io/v1
+VITE_APPWRITE_PROJECT_ID=6b1ecbf7001a741f16e2
+VITE_APPWRITE_DATABASE_ID=6b1ff715000da7e5a6c0
+VITE_APPWRITE_BUCKET_ID=profile_files
+```
+
+Start local development:
+```bash
+npm run dev
 ```
 
 ---
 
-## Prerequisites
-
-- **Node.js**: v18.18+ (v20 LTS or newer recommended)
-- **npm**: v9+ (included with Node.js)
-- **Supabase Project**: Configured with the database tables and storage bucket listed below
-
----
-
-## Installation Instructions
-
-1. **Clone the repository**
-   ```bash
-   git clone <repository-url>
-   cd HIREHIVE-AI-BASED-JOBSEEKING-APPLICATION
-   ```
-
-2. **Install dependencies**
-   ```bash
-   npm install
-   ```
-
-3. **Configure environment variables**
-   ```bash
-   cp .env.example .env
-   ```
-   Open `.env` and set your Supabase credentials (see the [Environment Variables](#environment-variable-configuration) section below).
-
-4. **Start the development server**
-   ```bash
-   npm run dev
-   ```
-   Vite will start locally at `http://localhost:5173`.
-
----
-
-## Environment Variable Configuration
-
-Create a `.env` file in the project root based on [`.env.example`](.env.example). Never commit `.env` files containing secrets to version control.
-
-| Variable | Required | Description |
-| --- | --- | --- |
-| `VITE_SUPABASE_URL` | **Yes** | Your Supabase project URL (e.g., `https://<project-ref>.supabase.co`). |
-| `VITE_SUPABASE_KEY` | **Yes** | Your Supabase **public `anon`** key. **Never** use the `service_role` key in frontend code. |
-| `VITE_AI_API_URL` | Optional (Recommended for production) | URL of a server-side proxy or Supabase Edge Function that invokes an LLM securely without exposing private keys to the browser. |
-| `VITE_DEEPSEEK_API_KEY` | Optional (Local dev only) | DeepSeek API key for direct local development testing. Do not expose private AI keys in public production bundles. |
-
-> **Note:** If neither `VITE_AI_API_URL` nor `VITE_DEEPSEEK_API_KEY` is configured, HireHive automatically runs its built-in deterministic skill-gap and candidate-fit analysis engine so all AI features remain functional offline or without paid API keys.
-
-If required Supabase variables are missing, the application displays a clear configuration alert rather than crashing with an empty screen.
-
----
-
-## Development & Build Commands
+## Appwrite Backend Setup & Commands
 
 | Command | Description |
 | --- | --- |
-| `npm run dev` | Starts the local Vite development server with HMR. |
-| `npm run lint` | Runs ESLint across all JavaScript and JSX source files. |
-| `npm run build` | Creates an optimised, code-split production bundle in `dist/`. |
-| `npm run preview` | Serves the compiled `dist/` build locally to verify production output. |
+| `npm run dev` | Starts Vite dev server at `http://localhost:5173`. |
+| `npm run test` | Runs automated Vitest unit, security, AI, and mapper test suites. |
+| `npm run lint` | Runs ESLint across `src/`, `scripts/`, and `functions/`. |
+| `npm run build` | Builds optimized production bundle in `dist/`. |
+| `npm run appwrite:setup` | Idempotently provisions all 8 tables, columns, indexes, and storage bucket (`APPWRITE_API_KEY` required). |
+| `npm run appwrite:seed` | Runs `appwrite:setup` plus sample employers and active jobs. |
+| `npm run appwrite:functions` | Packages and deploys `ai-career-analyzer` and `application-notifier` (`node-22`). |
 
----
+### Database Schema (`HIREHIVE`, 8 TablesDB Tables)
+1. **`job_seekers`**: Core profile, `skills[]`, `soft_skills[]`, `certifications[]`, `languages[]`, `projects_json`, `portfolio_url`, `github_url`, `linkedin_url`, `preferred_role`, `preferred_location`, `cv_link`, `cv_file_id`, `cover_link`, `cover_file_id`.
+2. **`work_experience`**: `job_seeker_id`, `role`, `company`, `from`, `to`, `description`.
+3. **`education`**: `job_seeker_id`, `title`, `university`, `from`, `to`, `description`.
+4. **`employers`**: `user_id` *(unique)*, `company_name`, `industry`, `location`, `description`, `about_us`, `website`, `logo`, `cover`.
+5. **`jobs`**: `employer_id`, `title`, `description`, `details`, `responsibilities`, `requirements`, `preferred_skills`, `benefits`, `category`, `salary_range`, `job_type`, `work_type`, `experience_level`, `education_req`, `application_deadline`, `posted_at`, `status`.
+6. **`applications`**: `job_seeker_id`, `employer_id`, `job_id`, `status`, `applied_date`, `status_history_json`, `recruiter_notes`, `interview_date`, `interview_notes`.
+7. **`notifications`**: `job_seeker_id`, `job_id`, `employer_id`, `recipient_user_id`, `recipient_role`, `action_url`, `title`, `message`, `viewed`, `date`.
+8. **`saved_jobs`**: `user_id`, `job_id`, `saved_at` (per-user row permissions).
 
-## Supabase Configuration Requirements
+### Storage Bucket (`profile_files`)
+- Allowed formats: `jpg`, `jpeg`, `png`, `webp`, `pdf`, `doc`, `docx` (max 10 MB).
+- Public profile images (`Profile/`, `Cover/`) use `read("any")`; private resumes (`CV/`, `CoverLetter/`) use `read("users")` so unauthenticated guests cannot access candidate documents.
 
-### Required Database Tables
+### Configuring an Administrator Account
+To protect against client-side privilege escalation, admin access cannot be chosen at sign-up:
+1. Open **Appwrite Console -> Auth -> Users** and select the user account you want to promote.
+2. Under **Labels**, add the label **`admin`** and save.
+3. Sign in on HireHive — the user is routed to `/admin`, and every `/admin` request is verified server-side by the `application-notifier` Appwrite Function.
 
-HireHive expects the following tables in the `public` schema:
+### Optional LLM Provider Setup (Server-Side Only)
+To enhance the built-in explainable AI engine with DeepSeek LLM responses without exposing any API key to the browser:
+1. Open **Appwrite Console -> Functions -> `ai-career-analyzer` -> Settings -> Environment Variables**.
+2. Add `DEEPSEEK_API_KEY` (mark as **Secret**) and redeploy.
 
-1. **`Users`**: `id`, `email`, `password_hash`, `full_name`, `role` (`'jobseeker' | 'employer'`), `email_verified`, `is_logged_in`, `session_token`, `session_expires_at`, `last_login`, `last_device_info`, `created_at`, `updated_at`
-2. **`Job_Seekers`**: `id`, `user_id` (FK -> `Users.id`), `full_name`, `email`, `phone_number`, `professional_bio`, `skills` (`text[]` or JSON/text), `languages` (`text[]` or JSON/text), `profile_photo`, `background_photo`, `cv_link`, `cover_link`
-3. **`Work_Experience`**: `id`, `job_seeker_id` (FK -> `Job_Seekers.id`), `role`, `company`, `from`, `to`, `description`
-4. **`Education`**: `id`, `job_seeker_id` (FK -> `Job_Seekers.id`), `title`, `university`, `from`, `to`, `description`
-5. **`Employers`**: `EmployerID`, `User_id` (FK -> `Users.id`), `CompanyName`, `Industry`, `Location`, `Description`, `About_us`, `Website`, `Logo`, `Cover`, `created_at`, `updated_at`
-6. **`Jobs`**: `JobID`, `EmployerID` (FK -> `Employers.EmployerID`), `Title`, `Description`, `Details`, `Requirements`, `SalaryRange`, `JobType`, `ExperienceLevel`, `EducationReq`, `ApplicationDeadline`, `PostedAt`, `Status` (`'Active' | 'Draft' | 'Ended'`)
-7. **`Applications`**: `ApplicationID`, `Job_Seeker_id` (FK -> `Job_Seekers.id`), `Employer_id` (FK -> `Employers.EmployerID`), `Job_id` (FK -> `Jobs.JobID`), `Status` (`'Applied' | 'Short Listed' | 'Selected for Interview' | 'Rejected'`), `Applied_date`
-8. **`Notifications`**: `NotificationID`, `Job_Seeker_id` (FK -> `Job_Seekers.id`), `Job_id`, `Employer_id`, `Title`, `Message`, `Viewed`, `Date`
-
-### Storage Bucket
-- Create a Supabase Storage bucket named **`Profile`** (with folders `Profile/`, `Cover/`, `CV/`, `CoverLetter/`) for user/company photos and applicant documents.
-
-### Realtime
-- Enable Supabase Realtime replication on the `Notifications` table so job seekers see live unread notification badge updates.
-
-### Security & Row Level Security (RLS) Recommendation
-- Because this codebase currently uses a custom `Users` table with client-side session tokens instead of Supabase Auth JWTs, standard `auth.uid()` RLS policies cannot authenticate against custom tokens directly.
-- For hardened production deployments, migrate authentication to **Supabase Auth** (or issue signed custom JWTs via a Supabase Edge Function) and enforce strict per-user/per-employer **Row Level Security (RLS)** policies on all tables, especially `Users` (never expose `password_hash` or `session_token` via public `anon` read policies).
-- Route AI requests through a **Supabase Edge Function** (`VITE_AI_API_URL`) so API keys are stored only as server-side secrets.
-
----
-
-## Deployment Instructions
-
-HireHive builds to a standard static Single Page Application (SPA) in `dist/` and can be deployed to Vercel, Netlify, Cloudflare Pages, or any static host:
-
-1. Build the project:
-   ```bash
-   npm run build
-   ```
-2. Configure environment variables (`VITE_SUPABASE_URL`, `VITE_SUPABASE_KEY`, and optionally `VITE_AI_API_URL`) in your hosting provider's dashboard.
-3. Configure SPA fallback rewrites so all client-side routes (`/jobs`, `/login`, `/job-management`, etc.) resolve to `/index.html`:
-   - **Netlify**: Add `/* /index.html 200` to `public/_redirects`.
-   - **Vercel**: Configure a catch-all rewrite to `/index.html` in `vercel.json`.
+### Browser Platform & Deployment
+1. Add **`localhost`** (and your production hostname) under **Appwrite Console -> Overview -> Platforms -> Add Platform -> Web App**.
+2. Deploy `dist/` to Appwrite Sites, Vercel, Netlify, or Cloudflare Pages with SPA fallback rewrites (`/* -> /index.html`).

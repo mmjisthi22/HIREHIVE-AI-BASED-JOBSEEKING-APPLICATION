@@ -3,13 +3,6 @@ import { AuthContext } from './useAuth';
 import { authService } from '../services/authService';
 import { checkUserProfileExists } from '../utils/profileCheck';
 
-const getDeviceInfo = () => ({
-  userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
-  platform: typeof navigator !== 'undefined' ? navigator.platform : '',
-  language: typeof navigator !== 'undefined' ? navigator.language : '',
-  timestamp: new Date().toISOString(),
-});
-
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -42,29 +35,31 @@ export const AuthProvider = ({ children }) => {
     }
   }, []);
 
+  const refreshUser = useCallback(async () => {
+    const currentUser = await authService.getCurrentUser();
+    if (currentUser) {
+      setUser(currentUser);
+      await refreshProfileStatus(currentUser);
+      return currentUser;
+    }
+    setUser(null);
+    setHasProfile(false);
+    setProfileId(null);
+    return null;
+  }, [refreshProfileStatus]);
+
   useEffect(() => {
     let isMounted = true;
 
     const initAuth = async () => {
       try {
-        const sessionToken = localStorage.getItem('session_token');
-        if (!sessionToken) {
-          if (isMounted) {
-            setUser(null);
-            setHasProfile(false);
-            setProfileId(null);
-          }
-          return;
-        }
-
-        const currentUser = await authService.getCurrentUser(sessionToken);
+        const currentUser = await authService.getCurrentUser();
         if (!isMounted) return;
 
         if (currentUser) {
           setUser(currentUser);
           await refreshProfileStatus(currentUser);
         } else {
-          localStorage.removeItem('session_token');
           setUser(null);
           setHasProfile(false);
           setProfileId(null);
@@ -89,26 +84,43 @@ export const AuthProvider = ({ children }) => {
     };
   }, [refreshProfileStatus]);
 
-  const register = useCallback(async (userData) => {
-    try {
-      return await authService.register(userData);
-    } catch (error) {
-      console.error('Registration error:', error);
-      return { error: error.message || 'Registration failed.' };
-    }
-  }, []);
+  const register = useCallback(
+    async (userData) => {
+      try {
+        const result = await authService.register(userData);
+        if (result.error) {
+          return { error: result.error };
+        }
+
+        if (result.data) {
+          setUser(result.data);
+          const profileResult = await refreshProfileStatus(result.data);
+          return {
+            success: true,
+            user: result.data,
+            hasProfile: profileResult.exists,
+            message: result.message,
+          };
+        }
+
+        return result;
+      } catch (error) {
+        console.error('Registration error:', error);
+        return { error: error.message || 'Registration failed.' };
+      }
+    },
+    [refreshProfileStatus]
+  );
 
   const login = useCallback(
     async (email, password) => {
       try {
-        const deviceInfo = JSON.stringify(getDeviceInfo());
-        const result = await authService.login(email, password, deviceInfo);
+        const result = await authService.login(email, password);
 
         if (result.error) {
           return { error: result.error };
         }
 
-        localStorage.setItem('session_token', result.data.session_token);
         setUser(result.data);
         const profileResult = await refreshProfileStatus(result.data);
 
@@ -127,27 +139,22 @@ export const AuthProvider = ({ children }) => {
 
   const logout = useCallback(async () => {
     try {
-      const sessionToken = localStorage.getItem('session_token');
-      if (sessionToken) {
-        await authService.logout(sessionToken);
-      }
+      await authService.logout();
       return { success: true };
     } catch (error) {
       console.error('Logout error:', error);
       return { error: error.message };
     } finally {
-      localStorage.removeItem('session_token');
       setUser(null);
       setHasProfile(false);
       setProfileId(null);
     }
   }, []);
 
-  const forceLogout = useCallback(async (userId) => {
+  const forceLogout = useCallback(async () => {
     try {
-      const result = await authService.forceLogout(userId);
+      const result = await authService.forceLogout();
       if (result.success) {
-        localStorage.removeItem('session_token');
         setUser(null);
         setHasProfile(false);
         setProfileId(null);
@@ -158,26 +165,17 @@ export const AuthProvider = ({ children }) => {
     }
   }, []);
 
-  const checkLoginStatus = useCallback(async () => {
-    if (!user) return { isLoggedIn: false };
+  const sendVerificationEmail = useCallback(() => authService.sendVerificationEmail(), []);
 
-    try {
-      const sessionToken = localStorage.getItem('session_token');
-      const sessionResult = await authService.validateSession(sessionToken);
+  const requestPasswordRecovery = useCallback(
+    (email) => authService.requestPasswordRecovery(email),
+    []
+  );
 
-      if (!sessionResult.valid) {
-        localStorage.removeItem('session_token');
-        setUser(null);
-        setHasProfile(false);
-        setProfileId(null);
-        return { isLoggedIn: false, error: sessionResult.error };
-      }
-
-      return { isLoggedIn: true, user: sessionResult.user };
-    } catch (error) {
-      return { isLoggedIn: false, error: error.message };
-    }
-  }, [user]);
+  const updatePassword = useCallback(
+    (oldPassword, newPassword) => authService.updatePassword(oldPassword, newPassword),
+    []
+  );
 
   const refreshCurrentUserProfile = useCallback(
     () => refreshProfileStatus(user),
@@ -191,12 +189,15 @@ export const AuthProvider = ({ children }) => {
       hasProfile,
       profileId,
       profileLoading,
+      refreshUser,
       refreshProfileStatus: refreshCurrentUserProfile,
       register,
       login,
       logout,
       forceLogout,
-      checkLoginStatus,
+      sendVerificationEmail,
+      requestPasswordRecovery,
+      updatePassword,
       isAuthenticated: !!user,
     }),
     [
@@ -205,12 +206,15 @@ export const AuthProvider = ({ children }) => {
       hasProfile,
       profileId,
       profileLoading,
+      refreshUser,
       refreshCurrentUserProfile,
       register,
       login,
       logout,
       forceLogout,
-      checkLoginStatus,
+      sendVerificationEmail,
+      requestPasswordRecovery,
+      updatePassword,
     ]
   );
 

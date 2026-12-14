@@ -23,7 +23,13 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/useAuth';
 import { useToast } from '../contexts/useToast';
-import { supabase, supabaseConfigError } from '../supabaseClient';
+import { isAppwriteConfigured, appwriteConfigError } from '../lib/appwrite';
+import {
+  getJobWithEmployer,
+  getJobSeekerByUserId,
+  checkHasApplied,
+  submitJobApplication,
+} from '../services/appwriteDb';
 import { checkEligibilityWithAI, fetchJobSeekerData } from '../services/aiEligibilityService';
 import { sanitizeHtml, safeExternalUrl, formatDate } from '../utils/sanitize';
 import LoadingSpinner from '../components/LoadingSpinner';
@@ -32,15 +38,15 @@ const EligibilityProgressBar = ({ result }) => {
   const { percentage, description, matchedSkills, missingSkills, strengths, skillsToImprove, recommendation } = result;
 
   const getProgressColor = (percent) => {
-    if (percent >= 80) return 'bg-green-600';
-    if (percent >= 60) return 'bg-emerald-500';
+    if (percent >= 80) return 'bg-[#2D8A68]';
+    if (percent >= 60) return 'bg-[#3BA27B]';
     if (percent >= 40) return 'bg-amber-500';
     return 'bg-red-500';
   };
 
   const getTextColor = (percent) => {
-    if (percent >= 80) return 'text-green-700';
-    if (percent >= 60) return 'text-emerald-700';
+    if (percent >= 80) return 'text-[#2D8A68]';
+    if (percent >= 60) return 'text-[#2D8A68]';
     if (percent >= 40) return 'text-amber-700';
     return 'text-red-700';
   };
@@ -53,11 +59,11 @@ const EligibilityProgressBar = ({ result }) => {
   };
 
   return (
-    <div className="bg-white rounded-xl p-5 sm:p-6 border border-green-300 shadow-xs space-y-5">
+    <div className="bg-white rounded-xl p-5 sm:p-6 border border-[#BCE0D0] shadow-xs space-y-5">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="p-2 bg-green-100 rounded-lg shrink-0">
-            <Sparkles size={20} className="text-green-700" />
+          <div className="p-2 bg-[#EDF7F2] rounded-lg shrink-0">
+            <Sparkles size={20} className="text-[#2D8A68]" />
           </div>
           <div>
             <h3 className="text-base sm:text-lg font-bold text-gray-900">AI Eligibility Analysis</h3>
@@ -83,8 +89,8 @@ const EligibilityProgressBar = ({ result }) => {
         </div>
       </div>
 
-      <div className="p-3.5 bg-green-50 rounded-lg border border-green-200 flex items-start gap-2.5">
-        <Target size={17} className="text-green-700 mt-0.5 shrink-0" />
+      <div className="p-3.5 bg-[#EDF7F2] rounded-lg border border-[#BCE0D0] flex items-start gap-2.5">
+        <Target size={17} className="text-[#2D8A68] mt-0.5 shrink-0" />
         <div>
           <h4 className="text-sm font-semibold text-gray-900 mb-0.5">Assessment</h4>
           <p className="text-xs sm:text-sm text-gray-700 leading-relaxed">{description}</p>
@@ -100,7 +106,7 @@ const EligibilityProgressBar = ({ result }) => {
             {matchedSkills.map((skill) => (
               <span
                 key={skill}
-                className="px-2.5 py-1 rounded-md text-xs font-medium bg-green-100 text-green-800"
+                className="px-2.5 py-1 rounded-md text-xs font-medium bg-[#EDF7F2] text-[#2D8A68]"
               >
                 {skill}
               </span>
@@ -189,8 +195,8 @@ function JobDetails() {
   const [applying, setApplying] = useState(false);
 
   const fetchJobDetails = useCallback(async () => {
-    if (!supabase) {
-      setError(supabaseConfigError || 'Database connection is not configured.');
+    if (!isAppwriteConfigured) {
+      setError(appwriteConfigError || 'Appwrite database is not configured.');
       setLoading(false);
       return;
     }
@@ -199,27 +205,7 @@ function JobDetails() {
       setLoading(true);
       setError(null);
 
-      const { data: job, error: jobError } = await supabase
-        .from('Jobs')
-        .select(`
-          *,
-          Employers (
-            EmployerID,
-            CompanyName,
-            Logo,
-            Cover,
-            Industry,
-            Location,
-            Website,
-            Description,
-            About_us
-          )
-        `)
-        .eq('JobID', id)
-        .maybeSingle();
-
-      if (jobError) throw jobError;
-
+      const job = await getJobWithEmployer(id);
       if (!job) {
         setError('This job listing could not be found.');
         setJobData(null);
@@ -229,9 +215,8 @@ function JobDetails() {
       const employer = job.Employers || {};
       setJobData({
         ...job,
-        CompanyName: employer.CompanyName || 'Company',
         company: {
-          name: employer.CompanyName || 'Company',
+          name: employer.CompanyName || job.CompanyName || 'Company',
           industry: employer.Industry || '',
           location: employer.Location || '',
           description: employer.Description || employer.About_us || '',
@@ -250,28 +235,14 @@ function JobDetails() {
   }, [id]);
 
   const checkIfApplied = useCallback(async () => {
-    if (!user || user.role !== 'jobseeker' || !supabase) return;
+    if (!user || user.role !== 'jobseeker' || !isAppwriteConfigured) return;
 
     try {
-      const { data: jobSeekerData, error: seekerErr } = await supabase
-        .from('Job_Seekers')
-        .select('id')
-        .eq('user_id', user.id)
-        .maybeSingle();
+      const jobSeekerData = await getJobSeekerByUserId(user.id);
+      if (!jobSeekerData) return;
 
-      if (seekerErr || !jobSeekerData) return;
-
-      // Primary key in Applications table is ApplicationID (not id)
-      const { data, error: appErr } = await supabase
-        .from('Applications')
-        .select('ApplicationID')
-        .eq('Job_Seeker_id', jobSeekerData.id)
-        .eq('Job_id', id)
-        .maybeSingle();
-
-      if (!appErr) {
-        setHasApplied(Boolean(data));
-      }
+      const applied = await checkHasApplied(jobSeekerData.id, id);
+      setHasApplied(applied);
     } catch (err) {
       console.error('Error checking application status:', err);
     }
@@ -301,13 +272,8 @@ function JobDetails() {
 
     setApplying(true);
     try {
-      const { data: jobSeekerData, error: seekerError } = await supabase
-        .from('Job_Seekers')
-        .select('id')
-        .eq('user_id', user.id)
-        .maybeSingle();
-
-      if (seekerError || !jobSeekerData) {
+      const jobSeekerData = await getJobSeekerByUserId(user.id);
+      if (!jobSeekerData) {
         throw new Error('Please complete your job seeker profile before applying.');
       }
 
@@ -315,43 +281,20 @@ function JobDetails() {
         throw new Error('Job information is incomplete. Please refresh and try again.');
       }
 
-      // Guard against duplicate applications before insert
-      const { data: existingApp } = await supabase
-        .from('Applications')
-        .select('ApplicationID')
-        .eq('Job_Seeker_id', jobSeekerData.id)
-        .eq('Job_id', jobData.JobID)
-        .maybeSingle();
+      const result = await submitJobApplication({
+        jobSeekerId: jobSeekerData.id,
+        jobSeekerUserId: user.id,
+        employerId: jobData.company.employer_id,
+        jobId: jobData.JobID,
+        jobTitle: jobData.Title,
+        companyName: jobData.company.name,
+        applicantName: jobSeekerData.full_name || user.full_name || 'A candidate',
+      });
 
-      if (existingApp) {
+      if (result.alreadyApplied) {
         setHasApplied(true);
         toast.info('You have already applied for this position.');
         return;
-      }
-
-      const { error: applicationError } = await supabase.from('Applications').insert({
-        Job_Seeker_id: jobSeekerData.id,
-        Employer_id: jobData.company.employer_id,
-        Job_id: jobData.JobID,
-        Status: 'Applied',
-        Applied_date: new Date().toISOString(),
-      });
-
-      if (applicationError) throw applicationError;
-
-      // Best-effort confirmation notification
-      const { error: notifError } = await supabase.from('Notifications').insert({
-        Job_Seeker_id: jobSeekerData.id,
-        Job_id: jobData.JobID,
-        Employer_id: jobData.company.employer_id,
-        Message: `You have successfully applied for ${jobData.Title} at ${jobData.company.name}.`,
-        Viewed: false,
-        Date: new Date().toISOString(),
-        Title: 'Application Submitted',
-      });
-
-      if (notifError) {
-        console.error('Notification insert failed (non-blocking):', notifError);
       }
 
       setHasApplied(true);
@@ -398,7 +341,7 @@ function JobDetails() {
           </p>
           <Link
             to="/jobs"
-            className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#87ED82] text-gray-900 rounded-lg border border-gray-900 hover:bg-gray-900 hover:text-white transition-colors font-semibold text-sm"
+            className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#2D8A68] text-white rounded-lg hover:bg-[#237154] transition-colors font-semibold text-sm"
           >
             <ArrowLeft size={16} />
             Back to Jobs
@@ -415,7 +358,7 @@ function JobDetails() {
     : [];
 
   return (
-    <div className="min-h-[calc(100vh-4rem)] w-full bg-gray-50 py-6 sm:py-8">
+    <div className="min-h-[calc(100vh-4rem)] w-full bg-[#F8F9FA] py-6 sm:py-8">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Back Button */}
         <div className="mb-5">
@@ -444,7 +387,7 @@ function JobDetails() {
             <span
               className={`inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold mb-2 ${
                 jobData.Status === 'Active'
-                  ? 'bg-[#87ED82] text-gray-900'
+                  ? 'bg-[#2D8A68] text-white'
                   : jobData.Status === 'Draft'
                     ? 'bg-amber-200 text-amber-900'
                     : 'bg-red-200 text-red-900'
@@ -464,7 +407,7 @@ function JobDetails() {
             {/* Company Profile */}
             <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
               <div className="flex flex-col sm:flex-row items-start gap-4">
-                <div className="w-16 h-16 border-2 border-[#87ED82] rounded-xl flex items-center justify-center bg-gray-50 overflow-hidden shrink-0">
+                <div className="w-16 h-16 border border-[#BCE0D0] rounded-xl flex items-center justify-center bg-[#EDF7F2] overflow-hidden shrink-0">
                   {jobData.company.logo ? (
                     <img
                       src={jobData.company.logo}
@@ -486,7 +429,7 @@ function JobDetails() {
                         href={safeWebsiteHref}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-green-700 hover:text-green-900 text-sm font-medium break-all"
+                        className="inline-flex items-center gap-1 text-[#2B80E3] hover:text-[#1D63B8] text-sm font-medium break-all"
                       >
                         <Globe size={15} />
                         <span>Visit Website</span>
@@ -520,7 +463,7 @@ function JobDetails() {
             {/* Job Description (Sanitized HTML) */}
             <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
               <h2 className="text-lg sm:text-xl font-bold text-gray-900 pb-3 mb-4 border-b border-gray-100 flex items-center gap-2">
-                <BookOpen size={20} className="text-green-700" />
+                <BookOpen size={20} className="text-[#2D8A68]" />
                 Job Description
               </h2>
               {sanitizedDetailsHtml ? (
@@ -540,14 +483,14 @@ function JobDetails() {
             {/* Requirements */}
             <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
               <h2 className="text-lg sm:text-xl font-bold text-gray-900 pb-3 mb-4 border-b border-gray-100 flex items-center gap-2">
-                <Award size={20} className="text-green-700" />
+                <Award size={20} className="text-[#2D8A68]" />
                 Requirements
               </h2>
               {requirementItems.length > 0 ? (
                 <ul className="space-y-2.5">
                   {requirementItems.map((req, index) => (
                     <li key={index} className="flex items-start gap-3 text-sm sm:text-base text-gray-700">
-                      <span className="w-2 h-2 bg-green-500 rounded-full mt-2 shrink-0" />
+                      <span className="w-1.5 h-1.5 bg-[#2D8A68] rounded-full mt-2 shrink-0" />
                       <span>{req.endsWith('.') ? req : `${req}.`}</span>
                     </li>
                   ))}
@@ -590,8 +533,8 @@ function JobDetails() {
                       key={item.label}
                       className="flex items-center gap-3.5 p-3.5 bg-gray-50 rounded-lg border border-gray-100"
                     >
-                      <div className="p-2.5 bg-green-100 rounded-lg shrink-0">
-                        <IconComponent size={18} className="text-green-700" />
+                      <div className="p-2.5 bg-[#EDF7F2] rounded-lg shrink-0">
+                        <IconComponent size={18} className="text-[#2D8A68]" />
                       </div>
                       <div className="min-w-0">
                         <div className="text-xs text-gray-500">{item.label}</div>
@@ -613,7 +556,7 @@ function JobDetails() {
                 ) : !user ? (
                   <Link
                     to="/login"
-                    className="w-full inline-flex items-center justify-center bg-[#87ED82] text-gray-900 py-3 px-4 rounded-lg border border-gray-900 hover:bg-gray-900 hover:text-white transition-colors font-semibold text-sm"
+                    className="w-full inline-flex items-center justify-center bg-[#2D8A68] text-white py-3 px-4 rounded-lg hover:bg-[#237154] transition-colors font-semibold text-sm"
                   >
                     Sign In to Apply
                   </Link>
@@ -622,9 +565,9 @@ function JobDetails() {
                     <button
                       type="button"
                       disabled
-                      className="w-full bg-gray-100 text-gray-600 py-3 px-4 rounded-lg border border-gray-300 font-semibold text-sm cursor-not-allowed flex items-center justify-center gap-2"
+                      className="w-full bg-[#EDF7F2] text-[#2D8A68] py-3 px-4 rounded-lg border border-[#BCE0D0] font-semibold text-sm cursor-not-allowed flex items-center justify-center gap-2"
                     >
-                      <CheckCircle2 size={17} className="text-green-600" />
+                      <CheckCircle2 size={17} />
                       Already Applied
                     </button>
                   ) : (
@@ -632,7 +575,7 @@ function JobDetails() {
                       type="button"
                       onClick={handleApply}
                       disabled={applying}
-                      className="w-full bg-[#87ED82] text-gray-900 py-3 px-4 rounded-lg border border-gray-900 hover:bg-gray-900 hover:text-white transition-colors font-semibold text-sm disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                      className="w-full bg-[#2D8A68] text-white py-3 px-4 rounded-lg hover:bg-[#237154] transition-colors font-semibold text-sm disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                     >
                       {applying && <Loader2 size={16} className="animate-spin" />}
                       {applying ? 'Submitting Application...' : 'Apply for this Position'}
@@ -650,7 +593,7 @@ function JobDetails() {
             {user?.role === 'jobseeker' && jobData.Status === 'Active' && (
               <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
                 <h2 className="text-lg font-bold text-gray-900 pb-3 mb-3 border-b border-gray-100 flex items-center gap-2">
-                  <UserCheck size={19} className="text-green-700" />
+                  <UserCheck size={19} className="text-[#2D8A68]" />
                   AI Eligibility &amp; Skill Gap Check
                 </h2>
                 <p className="text-gray-600 mb-5 text-sm leading-relaxed">
@@ -662,7 +605,7 @@ function JobDetails() {
                   type="button"
                   onClick={handleCheckEligibility}
                   disabled={eligibilityLoading}
-                  className="w-full flex items-center justify-center gap-2 bg-gray-900 text-white py-3 px-4 rounded-lg hover:bg-green-700 transition-colors font-semibold text-sm disabled:opacity-60 disabled:cursor-not-allowed"
+                  className="w-full flex items-center justify-center gap-2 bg-white text-[#2D8A68] border border-[#2D8A68]/60 py-2.5 px-4 rounded-lg hover:bg-[#2D8A68] hover:text-white transition-colors font-semibold text-sm disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   {eligibilityLoading ? (
                     <>

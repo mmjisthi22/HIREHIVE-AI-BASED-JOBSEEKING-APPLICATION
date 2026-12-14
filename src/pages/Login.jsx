@@ -11,12 +11,15 @@ import {
   AlertCircle,
   CheckCircle2,
   Info,
+  KeyRound,
 } from 'lucide-react';
 import { useAuth } from '../contexts/useAuth';
 import { useToast } from '../contexts/useToast';
 import { validatePassword } from '../utils/passwordUtils';
 import Background from '../assets/background.svg';
 import Logo from '../assets/logo.svg';
+
+const AUTH_PATHS = new Set(['/login', '/register', '/sign-in', '/sign-up']);
 
 function Login({ initialMode = 'login' }) {
   const [searchParams] = useSearchParams();
@@ -29,7 +32,7 @@ function Login({ initialMode = 'login' }) {
     initialMode === 'register' || searchParams.get('mode') === 'register';
   const initialRole = searchParams.get('role') === 'employer' ? 'employer' : 'jobseeker';
 
-  const [isLogin, setIsLogin] = useState(!resolvedRegisterMode);
+  const [mode, setMode] = useState(resolvedRegisterMode ? 'register' : 'login'); // 'login' | 'register' | 'forgot'
   const [userType, setUserType] = useState(initialRole);
   const [showPassword, setShowPassword] = useState(false);
   const [formData, setFormData] = useState({
@@ -41,11 +44,15 @@ function Login({ initialMode = 'login' }) {
   const [message, setMessage] = useState({ type: '', text: '' });
   const [submitting, setSubmitting] = useState(false);
 
-  // Sync mode when switching between /login and /register routes
+  const isLogin = mode === 'login';
+  const isRegister = mode === 'register';
+  const isForgot = mode === 'forgot';
+
+  // Sync mode when switching between /login, /sign-in, /register, /sign-up routes
   useEffect(() => {
     const shouldRegister =
       initialMode === 'register' || searchParams.get('mode') === 'register';
-    setIsLogin(!shouldRegister);
+    setMode(shouldRegister ? 'register' : 'login');
     setMessage({ type: '', text: '' });
   }, [initialMode, searchParams]);
 
@@ -53,16 +60,18 @@ function Login({ initialMode = 'login' }) {
   useEffect(() => {
     if (!auth.loading && auth.user) {
       const from = location.state?.from?.pathname;
-      if (from && from !== '/login' && from !== '/register') {
+      if (from && !AUTH_PATHS.has(from)) {
         navigate(from, { replace: true });
         return;
       }
-      if (auth.user.role === 'employer') {
-        navigate(auth.hasProfile ? '/employer-profile' : '/custom-profile-employee', {
+      if (auth.user.role === 'admin') {
+        navigate('/admin', { replace: true });
+      } else if (auth.user.role === 'employer') {
+        navigate(auth.hasProfile ? '/analytics' : '/custom-profile-employee', {
           replace: true,
         });
       } else {
-        navigate(auth.hasProfile ? '/jobseeker-profile' : '/custom-profile', {
+        navigate(auth.hasProfile ? '/dashboard' : '/custom-profile', {
           replace: true,
         });
       }
@@ -78,10 +87,10 @@ function Login({ initialMode = 'login' }) {
   };
 
   const handleToggleMode = () => {
-    const nextIsLogin = !isLogin;
-    setIsLogin(nextIsLogin);
+    const nextMode = isLogin ? 'register' : 'login';
+    setMode(nextMode);
     setMessage({ type: '', text: '' });
-    navigate(nextIsLogin ? '/login' : '/register', { replace: true });
+    navigate(nextMode === 'login' ? '/login' : '/register', { replace: true });
   };
 
   const handleSubmit = async (e) => {
@@ -98,6 +107,20 @@ function Login({ initialMode = 'login' }) {
         return;
       }
 
+      if (isForgot) {
+        const result = await auth.requestPasswordRecovery(emailTrimmed);
+        if (result.error) {
+          setMessage({ type: 'error', text: result.error });
+          return;
+        }
+        setMessage({
+          type: 'success',
+          text: 'Password reset instructions have been sent to your email. Check your inbox and spam folder.',
+        });
+        toast.success('Password reset email sent!');
+        return;
+      }
+
       if (isLogin) {
         const result = await auth.login(emailTrimmed, formData.password);
 
@@ -108,14 +131,16 @@ function Login({ initialMode = 'login' }) {
 
         toast.success('Welcome back to HireHive!');
         const from = location.state?.from?.pathname;
-        if (from && from !== '/login' && from !== '/register') {
+        if (from && !AUTH_PATHS.has(from)) {
           navigate(from, { replace: true });
+        } else if (result.user?.role === 'admin') {
+          navigate('/admin', { replace: true });
         } else if (result.user?.role === 'employer') {
-          navigate(result.hasProfile ? '/employer-profile' : '/custom-profile-employee', {
+          navigate(result.hasProfile ? '/analytics' : '/custom-profile-employee', {
             replace: true,
           });
         } else {
-          navigate(result.hasProfile ? '/jobseeker-profile' : '/custom-profile', {
+          navigate(result.hasProfile ? '/dashboard' : '/custom-profile', {
             replace: true,
           });
         }
@@ -151,19 +176,12 @@ function Login({ initialMode = 'login' }) {
           return;
         }
 
-        toast.success('Account created! Please sign in to continue.');
-        setMessage({
-          type: 'success',
-          text: result.message || 'Registration successful! You can now sign in.',
-        });
-        setFormData({
-          email: emailTrimmed,
-          password: '',
-          confirmPassword: '',
-          fullName: '',
-        });
-        setIsLogin(true);
-        navigate('/login', { replace: true });
+        toast.success('Account created! Let’s set up your profile.');
+        if (result.user?.role === 'employer') {
+          navigate('/custom-profile-employee', { replace: true });
+        } else {
+          navigate('/custom-profile', { replace: true });
+        }
       }
     } catch (error) {
       console.error('Auth form submission error:', error);
@@ -177,7 +195,7 @@ function Login({ initialMode = 'login' }) {
   };
 
   return (
-    <div className="relative w-full min-h-[calc(100vh-4rem)] bg-gray-50 flex flex-col items-center justify-center px-4 py-8 sm:py-12 overflow-hidden">
+    <div className="relative w-full min-h-[calc(100vh-4rem)] bg-[#F8F9FA] flex flex-col items-center justify-center px-4 py-8 sm:py-12 overflow-hidden">
       {/* Subtle Background Glow */}
       <div
         aria-hidden="true"
@@ -185,7 +203,7 @@ function Login({ initialMode = 'login' }) {
         style={{ backgroundImage: `url(${Background})` }}
       />
 
-      {/* Top Back Action (never overlaps card on mobile) */}
+      {/* Top Back Action */}
       <div className="relative z-10 w-full max-w-md mb-4">
         <Link
           to="/"
@@ -206,18 +224,22 @@ function Login({ initialMode = 'login' }) {
         {/* Header */}
         <div className="text-center mb-6">
           <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 mb-1.5">
-            {isLogin ? 'Welcome Back' : 'Create Account'}
+            {isForgot ? 'Reset Password' : isLogin ? 'Welcome Back' : 'Create Account'}
           </h1>
           <p className="text-sm sm:text-base text-gray-600">
-            {isLogin ? 'Sign in to access your HireHive workspace' : 'Join HireHive today'}
+            {isForgot
+              ? 'Enter your email and we will send you a password recovery link.'
+              : isLogin
+                ? 'Sign in to access your HireHive workspace'
+                : 'Join HireHive today'}
           </p>
         </div>
 
-        {/* Single-device info banner */}
+        {/* Appwrite Auth Info */}
         {isLogin && (
-          <div className="mb-5 p-3 rounded-lg bg-amber-50 border border-amber-200 flex items-start gap-2.5 text-xs text-amber-800">
-            <Info size={16} className="shrink-0 mt-0.5 text-amber-600" />
-            <span>For account security, only one active device session is allowed at a time.</span>
+          <div className="mb-5 p-3 rounded-lg bg-[#EDF7F2] border border-[#BCE0D0] flex items-start gap-2.5 text-xs text-[#2D8A68]">
+            <Info size={16} className="shrink-0 mt-0.5" />
+            <span>Secured with Appwrite session authentication. Sign in with your HireHive account.</span>
           </div>
         )}
 
@@ -241,7 +263,7 @@ function Login({ initialMode = 'login' }) {
         )}
 
         {/* User Type Selection (Register) */}
-        {!isLogin && (
+        {isRegister && (
           <div className="mb-5">
             <div className="text-sm text-gray-900 font-medium mb-2.5">I am registering as a:</div>
             <div className="grid grid-cols-2 gap-3">
@@ -250,7 +272,7 @@ function Login({ initialMode = 'login' }) {
                 onClick={() => setUserType('jobseeker')}
                 className={`h-11 px-3 rounded-lg border-2 flex items-center justify-center gap-2 text-sm font-medium transition-colors ${
                   userType === 'jobseeker'
-                    ? 'border-gray-900 bg-[#87ED82]/30 text-gray-900'
+                    ? 'border-[#2D8A68] bg-[#EDF7F2] text-[#2D8A68]'
                     : 'border-gray-200 bg-white text-gray-700 hover:border-gray-400'
                 }`}
               >
@@ -262,7 +284,7 @@ function Login({ initialMode = 'login' }) {
                 onClick={() => setUserType('employer')}
                 className={`h-11 px-3 rounded-lg border-2 flex items-center justify-center gap-2 text-sm font-medium transition-colors ${
                   userType === 'employer'
-                    ? 'border-gray-900 bg-[#87ED82]/30 text-gray-900'
+                    ? 'border-[#2D8A68] bg-[#EDF7F2] text-[#2D8A68]'
                     : 'border-gray-200 bg-white text-gray-700 hover:border-gray-400'
                 }`}
               >
@@ -275,7 +297,7 @@ function Login({ initialMode = 'login' }) {
 
         {/* Form */}
         <form onSubmit={handleSubmit} className="space-y-4">
-          {!isLogin && (
+          {isRegister && (
             <div>
               <label htmlFor="fullName" className="block text-gray-700 text-sm font-medium mb-1.5">
                 Full Name
@@ -292,7 +314,7 @@ function Login({ initialMode = 'login' }) {
                   value={formData.fullName}
                   onChange={handleInputChange}
                   autoComplete="name"
-                  className="w-full h-11 pl-10 pr-4 border border-gray-300 rounded-lg text-sm text-gray-900 outline-none focus:border-gray-900 focus:ring-2 focus:ring-green-200 transition-colors"
+                  className="w-full h-11 pl-10 pr-4 border border-gray-200 rounded-lg text-sm text-gray-900 outline-none focus:border-[#2D8A68] focus:ring-2 focus:ring-[#2D8A68]/15 transition-colors"
                   placeholder="Enter your full name"
                   required
                 />
@@ -316,50 +338,66 @@ function Login({ initialMode = 'login' }) {
                 value={formData.email}
                 onChange={handleInputChange}
                 autoComplete="email"
-                className="w-full h-11 pl-10 pr-4 border border-gray-300 rounded-lg text-sm text-gray-900 outline-none focus:border-gray-900 focus:ring-2 focus:ring-green-200 transition-colors"
+                className="w-full h-11 pl-10 pr-4 border border-gray-200 rounded-lg text-sm text-gray-900 outline-none focus:border-[#2D8A68] focus:ring-2 focus:ring-[#2D8A68]/15 transition-colors"
                 placeholder="you@example.com"
                 required
               />
             </div>
           </div>
 
-          <div>
-            <label htmlFor="password" className="block text-gray-700 text-sm font-medium mb-1.5">
-              Password
-            </label>
-            <div className="relative">
-              <Lock
-                size={17}
-                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400"
-              />
-              <input
-                id="password"
-                type={showPassword ? 'text' : 'password'}
-                name="password"
-                value={formData.password}
-                onChange={handleInputChange}
-                autoComplete={isLogin ? 'current-password' : 'new-password'}
-                className="w-full h-11 pl-10 pr-11 border border-gray-300 rounded-lg text-sm text-gray-900 outline-none focus:border-gray-900 focus:ring-2 focus:ring-green-200 transition-colors"
-                placeholder="Enter your password"
-                required
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword((prev) => !prev)}
-                aria-label={showPassword ? 'Hide password' : 'Show password'}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-800 p-1"
-              >
-                {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
-              </button>
+          {!isForgot && (
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label htmlFor="password" className="block text-gray-700 text-sm font-medium">
+                  Password
+                </label>
+                {isLogin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('forgot');
+                      setMessage({ type: '', text: '' });
+                    }}
+                    className="text-xs font-medium text-[#2D8A68] hover:text-[#237154] hover:underline"
+                  >
+                    Forgot password?
+                  </button>
+                )}
+              </div>
+              <div className="relative">
+                <Lock
+                  size={17}
+                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400"
+                />
+                <input
+                  id="password"
+                  type={showPassword ? 'text' : 'password'}
+                  name="password"
+                  value={formData.password}
+                  onChange={handleInputChange}
+                  autoComplete={isLogin ? 'current-password' : 'new-password'}
+                  className="w-full h-11 pl-10 pr-11 border border-gray-200 rounded-lg text-sm text-gray-900 outline-none focus:border-[#2D8A68] focus:ring-2 focus:ring-[#2D8A68]/15 transition-colors"
+                  placeholder="Enter your password"
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-800 p-1"
+                >
+                  {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                </button>
+              </div>
+              {isRegister && (
+                <p className="text-xs text-gray-500 mt-1.5">
+                  Use at least 8 characters including a letter and a number.
+                </p>
+              )}
             </div>
-            {!isLogin && (
-              <p className="text-xs text-gray-500 mt-1.5">
-                Use at least 8 characters including a letter and a number.
-              </p>
-            )}
-          </div>
+          )}
 
-          {!isLogin && (
+          {isRegister && (
             <div>
               <label
                 htmlFor="confirmPassword"
@@ -379,7 +417,7 @@ function Login({ initialMode = 'login' }) {
                   value={formData.confirmPassword}
                   onChange={handleInputChange}
                   autoComplete="new-password"
-                  className="w-full h-11 pl-10 pr-4 border border-gray-300 rounded-lg text-sm text-gray-900 outline-none focus:border-gray-900 focus:ring-2 focus:ring-green-200 transition-colors"
+                  className="w-full h-11 pl-10 pr-4 border border-gray-200 rounded-lg text-sm text-gray-900 outline-none focus:border-[#2D8A68] focus:ring-2 focus:ring-[#2D8A68]/15 transition-colors"
                   placeholder="Re-enter your password"
                   required
                 />
@@ -390,25 +428,45 @@ function Login({ initialMode = 'login' }) {
           <button
             type="submit"
             disabled={submitting}
-            className="w-full h-11 bg-[#87ED82] text-gray-900 border border-gray-900 font-semibold text-sm rounded-lg hover:bg-gray-900 hover:text-white transition-colors disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2 mt-2"
+            className="w-full h-11 bg-[#2D8A68] text-white font-semibold text-sm rounded-lg hover:bg-[#237154] transition-colors disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2 mt-2"
           >
             {submitting && (
               <span className="inline-block w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
             )}
-            {submitting ? 'Please wait...' : isLogin ? 'Sign In' : 'Create Account'}
+            {isForgot && !submitting && <KeyRound size={16} />}
+            {submitting
+              ? 'Please wait...'
+              : isForgot
+                ? 'Send Reset Link'
+                : isLogin
+                  ? 'Sign In'
+                  : 'Create Account'}
           </button>
 
           <div className="text-center pt-2">
-            <p className="text-gray-600 text-sm">
-              {isLogin ? "Don't have an account? " : 'Already have an account? '}
+            {isForgot ? (
               <button
                 type="button"
-                onClick={handleToggleMode}
-                className="text-green-700 hover:text-green-900 font-semibold underline-offset-2 hover:underline"
+                onClick={() => {
+                  setMode('login');
+                  setMessage({ type: '', text: '' });
+                }}
+                className="text-sm text-[#2D8A68] hover:text-[#237154] font-semibold underline-offset-2 hover:underline"
               >
-                {isLogin ? 'Sign Up' : 'Sign In'}
+                Back to Sign In
               </button>
-            </p>
+            ) : (
+              <p className="text-gray-600 text-sm">
+                {isLogin ? "Don't have an account? " : 'Already have an account? '}
+                <button
+                  type="button"
+                  onClick={handleToggleMode}
+                  className="text-[#2D8A68] hover:text-[#237154] font-semibold underline-offset-2 hover:underline"
+                >
+                  {isLogin ? 'Sign Up' : 'Sign In'}
+                </button>
+              </p>
+            )}
           </div>
         </form>
       </div>

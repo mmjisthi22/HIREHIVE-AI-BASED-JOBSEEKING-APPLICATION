@@ -12,26 +12,50 @@ import {
   AlertCircle,
   ExternalLink,
   RefreshCw,
+  ChevronDown,
+  ChevronUp,
+  History,
 } from 'lucide-react';
 import { useAuth } from '../contexts/useAuth';
 import { useToast } from '../contexts/useToast';
-import { supabase, supabaseConfigError } from '../supabaseClient';
+import { isAppwriteConfigured, appwriteConfigError } from '../lib/appwrite';
+import {
+  getJobSeekerByUserId,
+  listApplicationsByJobSeeker,
+  withdrawApplication,
+  subscribeToApplications,
+} from '../services/appwriteDb';
 import { formatDate } from '../utils/sanitize';
 import ConfirmDialog from '../components/ConfirmDialog';
 import LoadingSpinner from '../components/LoadingSpinner';
 
-const STATUS_FILTERS = ['All', 'Applied', 'Short Listed', 'Selected for Interview', 'Rejected'];
+const STATUS_FILTERS = [
+  'All',
+  'Applied',
+  'Under Review',
+  'Short Listed',
+  'Selected for Interview',
+  'Offered',
+  'Rejected',
+  'Withdrawn',
+];
 
 const getStatusBadge = (status) => {
   switch (status) {
     case 'Applied':
       return { classes: 'bg-blue-50 text-blue-800 border-blue-200', icon: Clock };
+    case 'Under Review':
+      return { classes: 'bg-indigo-50 text-indigo-800 border-indigo-200', icon: Clock };
     case 'Short Listed':
       return { classes: 'bg-purple-50 text-purple-800 border-purple-200', icon: CheckCircle2 };
     case 'Selected for Interview':
-      return { classes: 'bg-green-50 text-green-800 border-green-200', icon: CheckCircle2 };
+      return { classes: 'bg-[#EDF7F2] text-[#2D8A68] border-[#BCE0D0]', icon: CheckCircle2 };
+    case 'Offered':
+      return { classes: 'bg-emerald-100 text-emerald-900 border-emerald-300', icon: CheckCircle2 };
     case 'Rejected':
       return { classes: 'bg-red-50 text-red-800 border-red-200', icon: X };
+    case 'Withdrawn':
+      return { classes: 'bg-gray-100 text-gray-700 border-gray-200', icon: X };
     default:
       return { classes: 'bg-gray-100 text-gray-800 border-gray-200', icon: Clock };
   }
@@ -46,6 +70,7 @@ function My_Applications() {
   const [jobs, setJobs] = useState({});
   const [employers, setEmployers] = useState({});
   const [statusFilter, setStatusFilter] = useState('All');
+  const [expandedHistoryId, setExpandedHistoryId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [withdrawTarget, setWithdrawTarget] = useState(null);
@@ -53,8 +78,8 @@ function My_Applications() {
 
   const loadApplications = useCallback(async () => {
     if (!user) return;
-    if (!supabase) {
-      setError(supabaseConfigError || 'Database connection is not configured.');
+    if (!isAppwriteConfigured) {
+      setError(appwriteConfigError || 'Appwrite database is not configured.');
       setLoading(false);
       return;
     }
@@ -63,13 +88,7 @@ function My_Applications() {
     setError(null);
 
     try {
-      const { data: seeker, error: seekerErr } = await supabase
-        .from('Job_Seekers')
-        .select('id')
-        .eq('user_id', user.id)
-        .maybeSingle();
-
-      if (seekerErr) throw seekerErr;
+      const seeker = await getJobSeekerByUserId(user.id);
       if (!seeker) {
         setJobSeekerId(null);
         setApplications([]);
@@ -77,46 +96,13 @@ function My_Applications() {
       }
 
       setJobSeekerId(seeker.id);
+      const { applications: list, jobsMap, employersMap } = await listApplicationsByJobSeeker(
+        seeker.id
+      );
 
-      const { data: applicationsData, error: appsErr } = await supabase
-        .from('Applications')
-        .select('*')
-        .eq('Job_Seeker_id', seeker.id)
-        .order('Applied_date', { ascending: false });
-
-      if (appsErr) throw appsErr;
-
-      const list = applicationsData || [];
       setApplications(list);
-
-      if (list.length > 0) {
-        const jobIds = [...new Set(list.map((a) => a.Job_id).filter(Boolean))];
-        const employerIds = [...new Set(list.map((a) => a.Employer_id).filter(Boolean))];
-
-        const [jobsRes, employersRes] = await Promise.all([
-          jobIds.length > 0
-            ? supabase.from('Jobs').select('*').in('JobID', jobIds)
-            : Promise.resolve({ data: [], error: null }),
-          employerIds.length > 0
-            ? supabase.from('Employers').select('*').in('EmployerID', employerIds)
-            : Promise.resolve({ data: [], error: null }),
-        ]);
-
-        if (jobsRes.error) throw jobsRes.error;
-        if (employersRes.error) throw employersRes.error;
-
-        const jobsMap = {};
-        (jobsRes.data || []).forEach((j) => {
-          jobsMap[j.JobID] = j;
-        });
-        setJobs(jobsMap);
-
-        const employersMap = {};
-        (employersRes.data || []).forEach((e) => {
-          employersMap[e.EmployerID] = e;
-        });
-        setEmployers(employersMap);
-      }
+      setJobs(jobsMap);
+      setEmployers(employersMap);
     } catch (err) {
       console.error('Error fetching applications:', err);
       setError('Unable to load your applications. Please check your connection and retry.');
@@ -130,6 +116,14 @@ function My_Applications() {
     loadApplications();
   }, [loadApplications]);
 
+  // Live Realtime updates when an employer changes application status
+  useEffect(() => {
+    if (!user || !isAppwriteConfigured) return undefined;
+    return subscribeToApplications(() => {
+      loadApplications();
+    });
+  }, [user, loadApplications]);
+
   const filteredApplications = useMemo(() => {
     if (statusFilter === 'All') return applications;
     return applications.filter((app) => app.Status === statusFilter);
@@ -140,18 +134,17 @@ function My_Applications() {
 
     setWithdrawing(true);
     try {
-      const { error: deleteErr } = await supabase
-        .from('Applications')
-        .delete()
-        .eq('ApplicationID', withdrawTarget.ApplicationID)
-        .eq('Job_Seeker_id', jobSeekerId);
-
-      if (deleteErr) throw deleteErr;
+      const updated = await withdrawApplication(
+        withdrawTarget.ApplicationID,
+        withdrawTarget.StatusHistory
+      );
 
       setApplications((prev) =>
-        prev.filter((app) => app.ApplicationID !== withdrawTarget.ApplicationID)
+        prev.map((app) =>
+          app.ApplicationID === withdrawTarget.ApplicationID ? updated : app
+        )
       );
-      toast.success('Your application has been withdrawn.');
+      toast.success('Your application has been withdrawn. You may re-apply later if the role remains open.');
       setWithdrawTarget(null);
     } catch (err) {
       console.error('Error withdrawing application:', err);
@@ -166,19 +159,19 @@ function My_Applications() {
   }
 
   return (
-    <div className="min-h-[calc(100vh-4rem)] bg-gray-50 py-6 sm:py-8">
+    <div className="min-h-[calc(100vh-4rem)] bg-[#F8F9FA] py-6 sm:py-8">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
           <div>
             <h1 className="text-2xl sm:text-3xl font-bold text-gray-900">My Job Applications</h1>
             <p className="text-sm sm:text-base text-gray-600 mt-1">
-              Track progress and manage all of your submitted job applications.
+              Track progress, status history timestamps, and interview schedules in real time.
             </p>
           </div>
           <Link
             to="/jobs"
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#87ED82] text-gray-900 border border-gray-900 rounded-lg text-sm font-semibold hover:bg-gray-900 hover:text-white transition-colors"
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#2D8A68] text-white rounded-lg text-sm font-semibold hover:bg-[#237154] transition-colors"
           >
             <Briefcase size={16} />
             Browse More Jobs
@@ -193,6 +186,7 @@ function My_Applications() {
                 status === 'All'
                   ? applications.length
                   : applications.filter((a) => a.Status === status).length;
+              if (status !== 'All' && count === 0) return null;
               const active = statusFilter === status;
               return (
                 <button
@@ -201,8 +195,8 @@ function My_Applications() {
                   onClick={() => setStatusFilter(status)}
                   className={`px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-medium border transition-colors ${
                     active
-                      ? 'bg-gray-900 text-white border-gray-900'
-                      : 'bg-white text-gray-700 border-gray-200 hover:border-gray-400'
+                      ? 'bg-[#EDF7F2] text-[#2D8A68] border-[#BCE0D0] font-semibold'
+                      : 'bg-white text-gray-600 border-gray-200 hover:border-gray-300'
                   }`}
                 >
                   {status} ({count})
@@ -239,7 +233,7 @@ function My_Applications() {
             {applications.length === 0 ? (
               <Link
                 to="/jobs"
-                className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#87ED82] text-gray-900 border border-gray-900 rounded-lg font-semibold text-sm hover:bg-gray-900 hover:text-white transition-colors"
+                className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#2D8A68] text-white rounded-lg font-semibold text-sm hover:bg-[#237154] transition-colors"
               >
                 Explore Jobs
               </Link>
@@ -260,7 +254,10 @@ function My_Applications() {
               const employer = employers[application.Employer_id];
               const badge = getStatusBadge(application.Status);
               const StatusIcon = badge.icon;
-              const isLocked = application.Status === 'Selected for Interview';
+              const isLocked = ['Selected for Interview', 'Offered', 'Withdrawn', 'Rejected'].includes(
+                application.Status
+              );
+              const historyOpen = expandedHistoryId === application.ApplicationID;
 
               return (
                 <article
@@ -273,8 +270,8 @@ function My_Applications() {
                         <h3 className="text-base sm:text-lg font-bold text-gray-900 line-clamp-2">
                           {job?.Title || 'Job Posting Removed'}
                         </h3>
-                        <div className="flex items-center gap-1.5 text-gray-600 mt-1 text-sm">
-                          <Building size={14} className="shrink-0 text-gray-400" />
+                        <div className="flex items-center gap-1.5 text-[#2B80E3] mt-1 text-sm font-medium">
+                          <Building size={14} className="shrink-0" />
                           <span className="truncate">{employer?.CompanyName || 'Company Unavailable'}</span>
                         </div>
                       </div>
@@ -290,7 +287,7 @@ function My_Applications() {
                       )}
                     </div>
 
-                    <div className="space-y-1.5 text-xs sm:text-sm text-gray-600 mb-4">
+                    <div className="space-y-1.5 text-xs sm:text-sm text-gray-600 mb-3">
                       {job?.SalaryRange && (
                         <div className="flex items-center gap-2">
                           <DollarSign size={14} className="text-gray-400 shrink-0" />
@@ -316,6 +313,44 @@ function My_Applications() {
                         </div>
                       )}
                     </div>
+
+                    {application.InterviewDate && (
+                      <div className="mb-3 p-2.5 rounded-lg bg-[#EDF7F2] border border-[#BCE0D0] text-xs text-[#2D8A68]">
+                        <strong>Interview:</strong> {application.InterviewDate}
+                        {application.InterviewNotes && (
+                          <div className="text-gray-700 mt-0.5">{application.InterviewNotes}</div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Expandable Status History Timeline */}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedHistoryId(historyOpen ? null : application.ApplicationID)
+                      }
+                      className="w-full flex items-center justify-between text-xs font-medium text-gray-600 hover:text-gray-900 py-1.5"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <History size={13} />
+                        Status History ({application.StatusHistory?.length || 1})
+                      </span>
+                      {historyOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                    </button>
+
+                    {historyOpen && (
+                      <ol className="mt-1.5 mb-3 pl-3 border-l-2 border-[#BCE0D0] space-y-2 text-xs">
+                        {(application.StatusHistory || []).map((entry, idx) => (
+                          <li key={`${entry.status}-${idx}`} className="pl-2">
+                            <div className="font-semibold text-gray-900">{entry.status}</div>
+                            <div className="text-[11px] text-gray-500">
+                              {formatDate(entry.timestamp, { hour: '2-digit', minute: '2-digit' })}
+                            </div>
+                            {entry.note && <div className="text-gray-600 mt-0.5">{entry.note}</div>}
+                          </li>
+                        ))}
+                      </ol>
+                    )}
                   </div>
 
                   <div>
@@ -327,17 +362,18 @@ function My_Applications() {
                         {application.Status}
                       </span>
 
-                      <button
-                        type="button"
-                        onClick={() => setWithdrawTarget(application)}
-                        disabled={isLocked}
-                        className="px-3.5 py-1.5 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors text-xs font-medium disabled:opacity-40 disabled:cursor-not-allowed"
-                      >
-                        Withdraw
-                      </button>
+                      {!isLocked && (
+                        <button
+                          type="button"
+                          onClick={() => setWithdrawTarget(application)}
+                          className="px-3.5 py-1.5 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors text-xs font-medium"
+                        >
+                          Withdraw
+                        </button>
+                      )}
                     </div>
 
-                    {isLocked && (
+                    {application.Status === 'Selected for Interview' && (
                       <p className="mt-2.5 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5 text-center">
                         Cannot withdraw after being selected for an interview.
                       </p>
@@ -364,7 +400,7 @@ function My_Applications() {
               <strong className="text-gray-900">
                 {employers[withdrawTarget.Employer_id]?.CompanyName || 'this company'}
               </strong>
-              ? This action cannot be undone.
+              ? Your application will be marked as Withdrawn in your history.
             </>
           ) : (
             ''

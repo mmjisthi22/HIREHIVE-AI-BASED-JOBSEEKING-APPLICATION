@@ -36,7 +36,7 @@ function ConfirmDialog({
   const confirmClasses =
     variant === 'danger'
       ? 'bg-red-600 text-white hover:bg-red-700 border-red-600'
-      : 'bg-gray-900 text-white hover:bg-gray-800 border-gray-900';
+      : 'bg-[#2D8A68] text-white hover:bg-[#237154] border-[#2D8A68]';
 
   return (
     <div
@@ -46,21 +46,21 @@ function ConfirmDialog({
       aria-labelledby="confirm-dialog-title"
     >
       <div
-        className="absolute inset-0 bg-black/50 backdrop-blur-[1px]"
+        className="absolute inset-0 bg-black/45 backdrop-blur-[1px]"
         onClick={() => !loading && onCancel?.()}
         aria-hidden="true"
       />
-      <div className="relative bg-white rounded-2xl border border-gray-200 shadow-xl p-6 max-w-md w-full animate-slide-down">
+      <div className="relative bg-white rounded-xl border border-gray-200 shadow-xl p-6 max-w-md w-full animate-slide-down">
         <div className="flex items-start justify-between gap-3 mb-3">
           <div className="flex items-center gap-3">
             <div
               className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
-                variant === 'danger' ? 'bg-red-50 text-red-600' : 'bg-green-50 text-green-700'
+                variant === 'danger' ? 'bg-red-50 text-red-600' : 'bg-[#EDF7F2] text-[#2D8A68]'
               }`}
             >
               <AlertCircle size={20} />
             </div>
-            <h3 id="confirm-dialog-title" className="text-lg font-bold text-gray-900">
+            <h3 id="confirm-dialog-title" className="text-base font-bold text-gray-900">
               {title}
             </h3>
           </div>
@@ -77,12 +77,12 @@ function ConfirmDialog({
 
         <div className="text-sm text-gray-600 leading-relaxed mb-6">{message}</div>
 
-        <div className="flex flex-col-reverse sm:flex-row gap-3">
+        <div className="flex flex-col-reverse sm:flex-row gap-2.5">
           <button
             type="button"
             onClick={onCancel}
             disabled={loading}
-            className="flex-1 px-4 py-2.5 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors font-medium text-sm disabled:opacity-50"
+            className="flex-1 px-4 py-2.5 border border-gray-200 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors font-medium text-sm disabled:opacity-50"
           >
             {cancelLabel}
           </button>
@@ -104,4 +104,3 @@ function ConfirmDialog({
 }
 
 export default ConfirmDialog;
-

@@ -14,7 +14,8 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useAuth } from '../contexts/useAuth';
-import { supabase, supabaseConfigError } from '../supabaseClient';
+import { isAppwriteConfigured, appwriteConfigError } from '../lib/appwrite';
+import { getEmployerByUserId } from '../services/appwriteDb';
 import { safeExternalUrl, formatDate } from '../utils/sanitize';
 import LoadingSpinner from '../components/LoadingSpinner';
 
@@ -26,8 +27,8 @@ function Employer_Profile() {
 
   const loadProfileData = useCallback(async () => {
     if (!user) return;
-    if (!supabase) {
-      setError(supabaseConfigError || 'Database connection is not configured.');
+    if (!isAppwriteConfigured) {
+      setError(appwriteConfigError || 'Appwrite database is not configured.');
       setLoading(false);
       return;
     }
@@ -35,13 +36,7 @@ function Employer_Profile() {
     setLoading(true);
     setError(null);
     try {
-      const { data: profile, error: profileErr } = await supabase
-        .from('Employers')
-        .select('*')
-        .eq('User_id', user.id)
-        .maybeSingle();
-
-      if (profileErr) throw profileErr;
+      const profile = await getEmployerByUserId(user.id);
       setProfileData(profile || null);
     } catch (err) {
       console.error('Error loading employer profile:', err);
@@ -94,7 +89,7 @@ function Employer_Profile() {
           </p>
           <Link
             to="/custom-profile-employee"
-            className="inline-flex items-center justify-center bg-[#87ED82] text-gray-900 px-6 py-2.5 rounded-lg border border-gray-900 hover:bg-gray-900 hover:text-white transition-colors font-semibold text-sm"
+            className="inline-flex items-center justify-center bg-[#2D8A68] text-white px-6 py-2.5 rounded-lg hover:bg-[#237154] transition-colors font-semibold text-sm"
           >
             Create Company Profile
           </Link>
@@ -107,7 +102,7 @@ function Employer_Profile() {
     profileData.Description || profileData.About_us || 'No company description provided.';
 
   return (
-    <div className="min-h-[calc(100vh-4rem)] w-full bg-gray-50 py-6 sm:py-8">
+    <div className="min-h-[calc(100vh-4rem)] w-full bg-[#F8F9FA] py-6 sm:py-8">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="mb-5">
           <Link
@@ -145,7 +140,7 @@ function Employer_Profile() {
           <div className="lg:col-span-2 space-y-6">
             <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
               <div className="flex flex-col sm:flex-row items-start gap-4">
-                <div className="w-16 h-16 border-2 border-[#87ED82] rounded-xl overflow-hidden bg-gray-50 flex items-center justify-center shrink-0">
+                <div className="w-16 h-16 border border-[#BCE0D0] rounded-xl overflow-hidden bg-[#EDF7F2] flex items-center justify-center shrink-0">
                   {profileData.Logo ? (
                     <img
                       src={profileData.Logo}
@@ -165,7 +160,7 @@ function Employer_Profile() {
                         href={safeWebsiteHref}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-green-700 hover:text-green-900 text-sm font-medium"
+                        className="inline-flex items-center gap-1 text-[#2D8A68] hover:text-green-900 text-sm font-medium"
                       >
                         <Globe size={15} />
                         Visit Website
@@ -199,7 +194,7 @@ function Employer_Profile() {
             {profileData.About_us && profileData.About_us !== profileData.Description && (
               <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200">
                 <h2 className="text-lg font-bold text-gray-900 pb-3 mb-4 border-b border-gray-100 flex items-center gap-2">
-                  <Users size={19} className="text-green-700" />
+                  <Users size={19} className="text-[#2D8A68]" />
                   About Us
                 </h2>
                 <p className="text-gray-700 text-sm sm:text-base leading-relaxed whitespace-pre-line">
@@ -215,8 +210,8 @@ function Employer_Profile() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {profileData.Industry && (
                   <div className="flex items-center gap-3.5 p-3.5 bg-gray-50 rounded-lg border border-gray-100">
-                    <div className="p-2.5 bg-green-100 rounded-lg shrink-0">
-                      <Building2 size={20} className="text-green-700" />
+                    <div className="p-2.5 bg-[#EDF7F2] rounded-lg shrink-0">
+                      <Building2 size={20} className="text-[#2D8A68]" />
                     </div>
                     <div className="min-w-0">
                       <div className="text-xs text-gray-500">Industry</div>
@@ -229,8 +224,8 @@ function Employer_Profile() {
 
                 {profileData.Location && (
                   <div className="flex items-center gap-3.5 p-3.5 bg-gray-50 rounded-lg border border-gray-100">
-                    <div className="p-2.5 bg-green-100 rounded-lg shrink-0">
-                      <MapPin size={20} className="text-green-700" />
+                    <div className="p-2.5 bg-[#EDF7F2] rounded-lg shrink-0">
+                      <MapPin size={20} className="text-[#2D8A68]" />
                     </div>
                     <div className="min-w-0">
                       <div className="text-xs text-gray-500">Location</div>
@@ -243,8 +238,8 @@ function Employer_Profile() {
 
                 {safeWebsiteHref && (
                   <div className="flex items-center gap-3.5 p-3.5 bg-gray-50 rounded-lg border border-gray-100">
-                    <div className="p-2.5 bg-green-100 rounded-lg shrink-0">
-                      <Globe size={20} className="text-green-700" />
+                    <div className="p-2.5 bg-[#EDF7F2] rounded-lg shrink-0">
+                      <Globe size={20} className="text-[#2D8A68]" />
                     </div>
                     <div className="min-w-0">
                       <div className="text-xs text-gray-500">Website</div>
@@ -252,7 +247,7 @@ function Employer_Profile() {
                         href={safeWebsiteHref}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="text-green-700 hover:text-green-900 font-semibold text-sm inline-flex items-center gap-1"
+                        className="text-[#2D8A68] hover:text-green-900 font-semibold text-sm inline-flex items-center gap-1"
                       >
                         Visit Website
                         <ExternalLink size={12} />
@@ -262,8 +257,8 @@ function Employer_Profile() {
                 )}
 
                 <div className="flex items-center gap-3.5 p-3.5 bg-gray-50 rounded-lg border border-gray-100">
-                  <div className="p-2.5 bg-green-100 rounded-lg shrink-0">
-                    <Calendar size={20} className="text-green-700" />
+                  <div className="p-2.5 bg-[#EDF7F2] rounded-lg shrink-0">
+                    <Calendar size={20} className="text-[#2D8A68]" />
                   </div>
                   <div className="min-w-0">
                     <div className="text-xs text-gray-500">Profile Created</div>
@@ -285,14 +280,14 @@ function Employer_Profile() {
               <div className="space-y-3">
                 <Link
                   to="/custom-profile-employee"
-                  className="w-full bg-[#87ED82] text-gray-900 py-2.5 px-4 rounded-lg border border-gray-900 hover:bg-gray-900 hover:text-white transition-colors font-semibold text-sm flex items-center justify-center gap-2"
+                  className="w-full bg-[#2D8A68] text-white py-2.5 px-4 rounded-lg hover:bg-[#237154] transition-colors font-semibold text-sm flex items-center justify-center gap-2"
                 >
                   <Edit size={16} />
                   Edit Company Profile
                 </Link>
                 <Link
                   to="/job-management"
-                  className="w-full bg-gray-900 text-white py-2.5 px-4 rounded-lg hover:bg-green-700 transition-colors font-semibold text-sm flex items-center justify-center gap-2"
+                  className="w-full bg-white text-[#2D8A68] py-2.5 px-4 rounded-lg border border-[#2D8A68]/60 hover:bg-[#EDF7F2] transition-colors font-semibold text-sm flex items-center justify-center gap-2"
                 >
                   <Briefcase size={16} />
                   Manage Job Postings
@@ -314,7 +309,7 @@ function Employer_Profile() {
               <div className="space-y-3 text-sm">
                 <div className="flex items-center justify-between">
                   <span className="text-gray-600">Status</span>
-                  <span className="inline-flex items-center gap-1.5 text-green-700 font-semibold">
+                  <span className="inline-flex items-center gap-1.5 text-[#2D8A68] font-semibold">
                     <span className="w-2 h-2 bg-green-600 rounded-full" />
                     Active
                   </span>

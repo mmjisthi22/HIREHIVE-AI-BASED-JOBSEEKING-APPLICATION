@@ -11,7 +11,12 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/useAuth';
 import { useToast } from '../contexts/useToast';
-import { supabase, supabaseConfigError } from '../supabaseClient';
+import { isAppwriteConfigured, appwriteConfigError } from '../lib/appwrite';
+import {
+  getEmployerByUserId,
+  saveEmployerProfile,
+  uploadProfileFile,
+} from '../services/appwriteDb';
 import { safeExternalUrl } from '../utils/sanitize';
 import LoadingSpinner from '../components/LoadingSpinner';
 
@@ -60,21 +65,15 @@ function Custom_Profile_Employee() {
 
   const loadEmployerProfile = useCallback(async () => {
     if (!user) return;
-    if (!supabase) {
-      toast.error(supabaseConfigError || 'Database connection is not configured.');
+    if (!isAppwriteConfigured) {
+      toast.error(appwriteConfigError || 'Appwrite database is not configured.');
       setInitializing(false);
       return;
     }
 
     setInitializing(true);
     try {
-      const { data, error } = await supabase
-        .from('Employers')
-        .select('*')
-        .eq('User_id', user.id)
-        .maybeSingle();
-
-      if (error) throw error;
+      const data = await getEmployerByUserId(user.id);
 
       if (data) {
         setProfileExists(true);
@@ -101,20 +100,7 @@ function Custom_Profile_Employee() {
     loadEmployerProfile();
   }, [loadEmployerProfile]);
 
-  const uploadFile = async (file, folder) => {
-    const fileExt = (file.name.split('.').pop() || 'png').toLowerCase();
-    const randomPart =
-      typeof crypto !== 'undefined' && crypto.randomUUID
-        ? crypto.randomUUID()
-        : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const filePath = `${folder}/${user.id}-${randomPart}.${fileExt}`;
-
-    const { error } = await supabase.storage.from('Profile').upload(filePath, file);
-    if (error) throw error;
-
-    const { data } = supabase.storage.from('Profile').getPublicUrl(filePath);
-    return data.publicUrl;
-  };
+  const uploadFile = async (file, folder) => uploadProfileFile(file, folder, user.id);
 
   const validateImageFile = (file) => {
     if (!file) return false;
@@ -156,7 +142,7 @@ function Custom_Profile_Employee() {
   };
 
   const handleSaveProfile = async () => {
-    if (!user || !supabase) {
+    if (!user || !isAppwriteConfigured) {
       toast.error('Please sign in to save your company profile.');
       return;
     }
@@ -188,37 +174,22 @@ function Custom_Profile_Employee() {
         coverUrl = await uploadFile(coverImageFile, 'Cover');
       }
 
-      const employerData = {
-        CompanyName: profileData.companyName.trim(),
-        Industry: profileData.industry.trim(),
-        Location: profileData.location.trim(),
-        About_us: profileData.aboutUs.trim(),
-        Website: normalizedWebsite,
-        Logo: logoUrl,
-        Cover: coverUrl,
-        User_id: user.id,
-      };
+      const saved = await saveEmployerProfile({
+        existingId: profileExists ? employerId : null,
+        userId: user.id,
+        payload: {
+          companyName: profileData.companyName.trim(),
+          industry: profileData.industry.trim(),
+          location: profileData.location.trim(),
+          aboutUs: profileData.aboutUs.trim(),
+          website: normalizedWebsite,
+          logo: logoUrl || '',
+          cover: coverUrl || '',
+        },
+      });
 
-      if (profileExists && employerId) {
-        const { error } = await supabase
-          .from('Employers')
-          .update(employerData)
-          .eq('EmployerID', employerId)
-          .eq('User_id', user.id);
-
-        if (error) throw error;
-      } else {
-        const { data, error } = await supabase
-          .from('Employers')
-          .insert([employerData])
-          .select('EmployerID')
-          .single();
-
-        if (error) throw error;
-        setEmployerId(data.EmployerID);
-        setProfileExists(true);
-      }
-
+      setEmployerId(saved.EmployerID);
+      setProfileExists(true);
       await refreshProfileStatus();
       toast.success('Company profile saved successfully!');
       navigate('/employer-profile');
@@ -235,7 +206,7 @@ function Custom_Profile_Employee() {
   }
 
   return (
-    <div className="min-h-[calc(100vh-4rem)] bg-gray-50 py-6 sm:py-8">
+    <div className="min-h-[calc(100vh-4rem)] bg-[#F8F9FA] py-6 sm:py-8">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="mb-6 sm:mb-8">
           <h1 className="text-2xl sm:text-3xl font-bold text-gray-900">
@@ -258,7 +229,7 @@ function Custom_Profile_Employee() {
               </h2>
 
               <div className="relative mb-4">
-                <div className="w-28 h-28 rounded-full border-4 border-[#87ED82] overflow-hidden bg-gray-100 flex items-center justify-center">
+                <div className="w-28 h-28 rounded-full border-4 border-[#2D8A68] overflow-hidden bg-[#EDF7F2] flex items-center justify-center">
                   {logoImage ? (
                     <img
                       src={logoImage}
@@ -292,7 +263,7 @@ function Custom_Profile_Employee() {
               <button
                 type="button"
                 onClick={() => logoImageRef.current?.click()}
-                className="bg-[#87ED82] text-gray-900 px-5 py-2 rounded-lg border border-gray-900 hover:bg-gray-900 hover:text-white transition-colors font-semibold text-sm flex items-center gap-2 mb-1.5"
+                className="bg-[#2D8A68] text-white px-5 py-2 rounded-lg hover:bg-[#237154] transition-colors font-semibold text-sm flex items-center gap-2 mb-1.5"
               >
                 <Camera size={16} />
                 {logoImage ? 'Change Logo' : 'Upload Logo'}
@@ -335,7 +306,7 @@ function Custom_Profile_Employee() {
                 <button
                   type="button"
                   onClick={() => coverImageRef.current?.click()}
-                  className="absolute bg-white/90 text-gray-900 px-4 py-2 rounded-lg border border-gray-900 hover:bg-gray-900 hover:text-white transition-colors font-medium text-sm flex items-center gap-2 shadow-sm"
+                  className="absolute bg-white/95 text-[#2D8A68] px-4 py-2 rounded-lg border border-[#2D8A68]/60 hover:bg-[#2D8A68] hover:text-white transition-colors font-semibold text-sm flex items-center gap-2 shadow-sm"
                 >
                   <Upload size={15} />
                   {coverImage ? 'Change Cover' : 'Upload Cover Photo'}
@@ -368,7 +339,7 @@ function Custom_Profile_Employee() {
           <div className="space-y-6">
             <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200 space-y-4">
               <h2 className="text-base font-semibold text-gray-900 flex items-center gap-2">
-                <Building2 size={17} className="text-green-700" />
+                <Building2 size={17} className="text-[#2D8A68]" />
                 Company Information
               </h2>
 
@@ -424,7 +395,7 @@ function Custom_Profile_Employee() {
 
             <section className="bg-white rounded-xl p-5 sm:p-6 border border-gray-200 space-y-3">
               <h2 className="text-base font-semibold text-gray-900 flex items-center gap-2">
-                <Globe size={17} className="text-green-700" />
+                <Globe size={17} className="text-[#2D8A68]" />
                 Online Presence
               </h2>
               <div>
@@ -448,7 +419,7 @@ function Custom_Profile_Employee() {
               type="button"
               onClick={handleSaveProfile}
               disabled={saving || !profileData.companyName.trim()}
-              className="w-full h-12 bg-gray-900 text-white rounded-xl hover:bg-green-700 transition-colors font-semibold text-sm sm:text-base disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-sm"
+              className="w-full h-12 bg-[#2D8A68] text-white rounded-xl hover:bg-[#237154] transition-colors font-semibold text-sm sm:text-base disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-sm"
             >
               {saving && <Loader2 size={17} className="animate-spin" />}
               {saving ? 'Saving Profile...' : profileExists ? 'Update Profile' : 'Save Profile'}
